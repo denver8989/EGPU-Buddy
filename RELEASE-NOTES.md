@@ -1,3 +1,11 @@
+0.7.312 — New (off by default, needs testing): keep shaders per GPU, game settings per GPU, Quick Access tab.
+
+- New: Setup > "Keep each GPU's shaders". Steam deletes the other GPU's compiled shaders at every switch between the eGPU and the handheld, so games show "Processing Vulkan shaders" again. With this on, each GPU keeps its own. (NVIDIA installs; off by default.)
+- New: Setup > "Shader caches": every game's shader size (shared, handheld, eGPU), with delete.
+- New: Setup > "Game settings per GPU": pick a game's settings file; a copy is kept for the eGPU and one for the handheld, swapped at each switch. (Off by default.)
+- New: Setup > "EGPU Buddy tab in Quick Access": its own icon next to Decky's. (Off by default.)
+- All three are new and need testing: please send a support report if something looks wrong. Turned off, nothing changes.
+
 0.7.311 — Fix: Decky's pre-release for Steam beta clients was never installed.
 
 - Fixed: on a Steam or SteamOS beta, when Decky's menu did not load, EGPU Buddy reinstalled Decky's stable release instead of its pre-release (Decky merged its installers, and they now choose by file name). It now installs the pre-release (4.0.0-pre1, the one for the new Steam betas) and reloads Game Mode once no game is running, so Decky's menu comes back. (Only when Decky's menu did not load on a beta channel; nothing changes otherwise.)
