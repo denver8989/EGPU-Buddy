@@ -1066,6 +1066,10 @@ if [ "${1:-}" = "--print-env" ] || [ "${NV_EGPU_GAMESCOPE_SESSION_PRINT_ENV:-0}"
   exit 0
 fi
 
+# Setup > Games, both OFF by default: each GPU keeps its own compiled shaders / game settings across a switch (Steam is not
+# running yet here). Neither option on: this line runs nothing. Time-limited: it must never hold up Game Mode.
+grep -qsE '"(shader_keep|game_presets_on)": *true' "$HOME/.config/egpu-buddy/plugin.json" && [ -x "$HOME/.local/bin/egpu-mode-keep" ] &&
+  { timeout 20 "$HOME/.local/bin/egpu-mode-keep" "${VK_DRIVER_FILES:-}" >/dev/null 2>&1 || true; }
 # Breadcrumb for the support report (read-only for everything else): this PID becomes the stock session and then gamescope
 # (each one execs the next), so the report can tell whether THIS wrapper started the running gamescope, and with what.
 { mkdir -p "${XDG_RUNTIME_DIR:-/run/user/1000}/nv-egpu-buddy" && printf '%s\n' "pid=$$" "time=$(date '+%F %T')" "stock_session=$stock_session" \

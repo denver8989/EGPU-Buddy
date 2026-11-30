@@ -2447,6 +2447,49 @@ def _lab_watch_default():
     decky.logger.info("Driver Lab: release watch on by default (off in NVIDIA settings > Advanced Tinkering); first check started")
 
 
+# ---- Setup > Games (every option OFF by default): each GPU keeps its own compiled shaders and game settings across an
+# eGPU <-> handheld switch (egpu-mode-keep, run by the Game Mode session before Steam starts), a list of every game's
+# shader caches with delete, and EGPU Buddy's own Quick Access tab (frontend). Off: nothing here runs.
+MODE_KEEP = f"{USER_HOME}/.local/bin/egpu-mode-keep"
+GPU_KEEP_KEYS = ("shader_keep", "game_presets_on", "qam_tab")
+SHADER_KINDS = {"mesa_shader_cache_sf": "amd", "mesa_shader_cache": "amd", "nvidiav1": "nvidia"}   # the rest: shared by both
+def _steam_libs():
+    st = f"{USER_HOME}/.local/share/Steam"; out = []
+    for lib in [st] + re.findall(r'"path"\s+"([^"]+)"', _read(f"{st}/steamapps/libraryfolders.vdf")):
+        r = os.path.realpath(lib)
+        if r not in out and os.path.isdir(f"{r}/steamapps"): out.append(r)
+    return out
+def _du(p):
+    t = 0
+    for root, _, files in os.walk(p):
+        for f in files:
+            try: t += os.lstat(os.path.join(root, f)).st_size
+            except OSError: pass
+    return t
+def _app_names():
+    names = {}
+    for lib in _steam_libs():
+        for a in glob.glob(f"{lib}/steamapps/appmanifest_*.acf"):
+            t = _read(a); m = re.search(r'"name"\s+"([^"]*)"', t); i = re.search(r'"installdir"\s+"([^"]*)"', t)
+            names[os.path.basename(a)[12:-4]] = (m.group(1) if m else "", f"{lib}/steamapps/common/{i.group(1)}" if i else "")
+    return names
+def _shader_dirs(appid):
+    """(kind, path) of every shader folder of one game: Steam's own and the ones kept aside for the other GPU."""
+    out = []
+    for lib in _steam_libs():
+        for base in (f"{lib}/steamapps/shadercache/{appid}", f"{lib}/egpu-buddy-shaders/{appid}"):
+            if os.path.isdir(base):
+                out += [(SHADER_KINDS.get(k, "shared"), f"{base}/{k}") for k in os.listdir(base)]
+    return out
+def _preset_app(path):
+    """The Steam game a settings file belongs to: its Proton prefix (compatdata/<id>) or its install folder."""
+    m = re.search(r"/steamapps/compatdata/(\d+)/", path)
+    if m: return m.group(1)
+    for app, (_, d) in _app_names().items():
+        if d and path.startswith(d.rstrip("/") + "/"): return app
+    return ""
+
+
 class Plugin:
     async def get_update_status(self):
         d = _settings()
@@ -2735,6 +2778,60 @@ class Plugin:
     async def set_game_res(self, enabled: bool):
         d = _settings(); d["game_res_native"] = bool(enabled); _save_settings(d)
         return {"ok": True, "message": "Every screen gets its best resolution and refresh rate." if enabled else "Off: Steam's screen and game resolution are left as they are."}
+
+    async def get_gpu_keep(self):
+        d = _settings(); names = _app_names()
+        return {**{k: bool(d.get(k, False)) for k in GPU_KEEP_KEYS}, "available": os.path.exists(MODE_KEEP),
+                "mode": _read(f"{USER_HOME}/.local/state/nv-egpu-buddy/gpu-mode"), "start": f"{USER_HOME}/.local/share/Steam/steamapps/compatdata",
+                "presets": [{"appid": a, "name": names.get(a, ("", ""))[0] or f"Game {a}", "path": p}
+                            for a, ps in d.get("game_presets", {}).items() for p in ps]}
+
+    async def set_gpu_keep(self, key: str, enabled: bool):
+        if key not in GPU_KEEP_KEYS: return {"ok": False, "message": "unknown option"}
+        d = _settings(); d[key] = bool(enabled); _save_settings(d)
+        if key == "shader_keep" and not enabled and os.path.exists(MODE_KEEP):   # the kept folders go back to Steam
+            _sh(["runuser", "-u", USER, "--", "python3", MODE_KEEP, "--release"], 120)
+        msg = {"shader_keep": "Takes effect at the next Game Mode start.", "game_presets_on": "Takes effect at the next switch.",
+               "qam_tab": "Shown in Quick Access." if enabled else "Removed from Quick Access."}[key]
+        return {"ok": True, "message": msg if enabled or key == "qam_tab" else "Off: Steam handles it as before."}
+
+    async def get_shaders(self):
+        names = _app_names(); rows = {}
+        for lib in _steam_libs():
+            for base in (f"{lib}/steamapps/shadercache", f"{lib}/egpu-buddy-shaders"):
+                for app in (os.listdir(base) if os.path.isdir(base) else []):
+                    if not app.isdigit(): continue
+                    r = rows.setdefault(app, {"appid": app, "name": names.get(app, ("", ""))[0] or f"Non-Steam game {app}", "shared": 0, "amd": 0, "nvidia": 0})
+                    for k in os.listdir(f"{base}/{app}"): r[SHADER_KINDS.get(k, "shared")] += _du(f"{base}/{app}/{k}")
+        games = sorted((r for r in rows.values() if r["shared"] + r["amd"] + r["nvidia"]), key=lambda r: -(r["shared"] + r["amd"] + r["nvidia"]))
+        return {"games": games, "game_running": _game_running()}
+
+    async def delete_shaders(self, appid: str, kind: str):
+        if not str(appid).isdigit() or kind not in ("all", "shared", "amd", "nvidia"): return {"ok": False, "message": "invalid"}
+        if _game_running(): return {"ok": False, "message": "Exit the game first."}
+        gone = 0
+        for k, p in _shader_dirs(appid):
+            if kind in ("all", k): gone += _du(p); shutil.rmtree(p, ignore_errors=True)
+        return {"ok": True, "message": f"Deleted {gone / 1048576:.0f} MB. Steam builds them again when the game runs."}
+
+    async def add_preset(self, path: str):
+        p = os.path.realpath(path)
+        if not p.startswith(USER_HOME + "/") and not any(p.startswith(l + "/") for l in _steam_libs()):
+            return {"ok": False, "message": "Pick a file in your home folder or a Steam library."}
+        if not os.path.isfile(p) or os.path.getsize(p) > 16 << 20: return {"ok": False, "message": "Pick a settings file (16 MB at most)."}
+        app = _preset_app(p)
+        if not app: return {"ok": False, "message": "This file is not inside a Steam game's folder or Proton prefix."}
+        d = _settings(); lst = d.setdefault("game_presets", {}).setdefault(app, [])
+        if p not in lst: lst.append(p); _save_settings(d)
+        return {"ok": True, "message": f"Added for {_app_names().get(app, ('', ''))[0] or 'game ' + app}: kept per GPU from the next switch."}
+
+    async def remove_preset(self, appid: str, path: str):
+        d = _settings(); ps = d.get("game_presets", {})
+        if path in ps.get(appid, []):
+            ps[appid].remove(path)
+            if not ps[appid]: ps.pop(appid)
+            _save_settings(d)
+        return {"ok": True, "message": "Removed: the file stays as it is now."}
 
     async def game_res_for(self, appid: int, current: str = ""):
         d = _settings()

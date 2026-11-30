@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""egpu-mode-keep — each GPU keeps its own shaders and game settings across eGPU <-> handheld switches.
+
+Run by nv-egpu-gamescope-session just before Steam starts, with the session's VK_DRIVER_FILES (NVIDIA in it = the eGPU
+mode, anything else = the handheld's AMD GPU). Both parts are OFF by default (Setup > Games) and do nothing unless on:
+
+  shader_keep   Steam keeps one "current GPU" record and, when the GPU changes, deletes the other GPU's compiled shaders
+                ("Pruning old NVIDIA / Mesa SF driver directory" in logs/shader_log.txt) and queues every game for
+                "Processing Vulkan shaders" again. Here the other GPU's folder is moved out of Steam's reach (same disk:
+                instant) and back when that GPU is used again, and Steam's record is put back to the one of the GPU
+                about to be used, so Steam sees nothing new.
+  game_presets  per game, settings files the user picked: a copy per mode; a switch saves the files for the mode left
+                and puts back the ones of the mode entered (no copy yet: the files stay as they are).
+
+  egpu-mode-keep <VK_DRIVER_FILES>    apply (the session wrapper)
+  egpu-mode-keep --release            put every kept shader folder back (option off, uninstall)
+  egpu-mode-keep --selftest           checks in a temporary home
+"""
+import json, os, re, shutil, sys, tempfile, time
+
+H = os.environ.get("EGPU_KEEP_HOME") or os.path.expanduser("~")
+STEAM = f"{H}/.local/share/Steam"
+STATE = f"{H}/.local/state/nv-egpu-buddy"
+VEND = {"nvidia": ["nvidiav1"], "amd": ["mesa_shader_cache_sf", "mesa_shader_cache"]}   # per-game driver-cache folders
+
+
+def log(msg):
+    os.makedirs(STATE, exist_ok=True)
+    with open(f"{STATE}/mode-keep.log", "a") as f: f.write(f"{time.strftime('%F %T')} {msg}\n")
+
+
+def settings():
+    try: return json.load(open(f"{H}/.config/egpu-buddy/plugin.json"))
+    except Exception: return {}
+
+
+def libraries():
+    """Steam library folders (the one holding steamapps), the main one first."""
+    libs = [STEAM]
+    try: libs += re.findall(r'"path"\s+"([^"]+)"', open(f"{STEAM}/steamapps/libraryfolders.vdf").read())
+    except OSError: pass
+    out = []
+    for lib in libs:
+        r = os.path.realpath(lib)
+        if r not in out and os.path.isdir(f"{r}/steamapps"): out.append(r)
+    return out
+
+
+def nonempty(d):
+    return os.path.isdir(d) and any(files for _, _, files in os.walk(d))
+
+
+def steam_running():
+    for p in os.listdir("/proc"):
+        try:
+            if p.isdigit() and open(f"/proc/{p}/comm").read().strip() in ("steam", "reaper"): return True
+        except OSError: pass
+    return False
+
+
+def keep_shaders(mode):
+    other = "amd" if mode == "nvidia" else "nvidia"; out = back = 0
+    for lib in libraries():
+        sc, st = f"{lib}/steamapps/shadercache", f"{lib}/egpu-buddy-shaders"   # same disk as shadercache: a rename
+        for app in (os.listdir(st) if os.path.isdir(st) else []):
+            if not os.path.isdir(f"{sc}/{app}"): shutil.rmtree(f"{st}/{app}", ignore_errors=True)   # game uninstalled
+        for app in (os.listdir(sc) if os.path.isdir(sc) else []):
+            for k in VEND[other]:
+                live, kept = f"{sc}/{app}/{k}", f"{st}/{app}/{k}"
+                if nonempty(live):
+                    shutil.rmtree(kept, ignore_errors=True); os.makedirs(os.path.dirname(kept), exist_ok=True)
+                    os.rename(live, kept); out += 1
+            for k in VEND[mode]:
+                live, kept = f"{sc}/{app}/{k}", f"{st}/{app}/{k}"
+                if not os.path.isdir(kept): continue
+                if nonempty(live): shutil.rmtree(kept, ignore_errors=True); continue   # Steam built a newer one meanwhile
+                shutil.rmtree(live, ignore_errors=True); os.rename(kept, live); back += 1
+    return out, back
+
+
+def release():
+    """Option turned off / uninstall: every kept folder back into Steam's shadercache (Steam then handles it as before)."""
+    back = 0
+    for lib in libraries():
+        sc, st = f"{lib}/steamapps/shadercache", f"{lib}/egpu-buddy-shaders"
+        for app in (os.listdir(st) if os.path.isdir(st) else []):
+            for k in os.listdir(f"{st}/{app}"):
+                live, kept = f"{sc}/{app}/{k}", f"{st}/{app}/{k}"
+                if os.path.isdir(f"{sc}/{app}") and not nonempty(live):
+                    shutil.rmtree(live, ignore_errors=True); os.rename(kept, live); back += 1
+        shutil.rmtree(st, ignore_errors=True)
+    log(f"released: {back} kept shader folders back in Steam's shadercache")
+
+
+def bucket_owner(driver):
+    """Which GPU Steam's current record belongs to: its driver hashes name the per-GPU folders (live or kept)."""
+    for h in re.findall(r"L2:([0-9a-f]{16,})", driver):
+        for lib in libraries():
+            for base in (f"{lib}/steamapps/shadercache", f"{lib}/egpu-buddy-shaders"):
+                for app in (os.listdir(base) if os.path.isdir(base) else []):
+                    if os.path.isdir(f"{base}/{app}/nvidiav1/GLCache/{h}"): return "nvidia"
+                    if any(os.path.isdir(f"{base}/{app}/{k}/{h}") for k in VEND["amd"]): return "amd"
+    return ""
+
+
+def keep_bucket(mode):
+    cfg = f"{STEAM}/config/config.vdf"
+    try: txt = open(cfg).read()
+    except OSError: return "no Steam config"
+    keys = ("CurrentBucketGPU", "CurrentBucketDriver")
+    cur = {k: (re.search(rf'"{k}"\s+"([^"]*)"', txt) or [None, None])[1] for k in keys}
+    if None in cur.values(): return "Steam has no shader record yet"
+    owner = bucket_owner(cur["CurrentBucketDriver"])
+    sf = f"{STATE}/steam-shader-buckets.json"
+    try: saved = json.load(open(sf))
+    except Exception: saved = {}
+    if owner: saved[owner] = cur
+    json.dump(saved, open(sf, "w"))
+    want = saved.get(mode)
+    if owner == mode or not want or want == cur: return f"record kept ({owner or 'unknown GPU'})"
+    for k in keys: txt = re.sub(rf'("{k}"\s+")[^"]*(")', lambda m, v=want[k]: m.group(1) + v + m.group(2), txt, count=1)
+    if not os.path.exists(cfg + ".bak-egpu-buddy"): shutil.copy2(cfg, cfg + ".bak-egpu-buddy")
+    tmp = cfg + ".egpu-tmp"; open(tmp, "w").write(txt); shutil.copystat(cfg, tmp); os.replace(tmp, cfg)
+    return f"record put back for {mode} (was {owner or 'unknown GPU'})"
+
+
+def keep_presets(mode, last, presets):
+    saved = back = 0
+    for app, paths in presets.items():
+        for p in paths:
+            name = p.strip("/").replace("/", "%")
+            if last and os.path.isfile(p):
+                d = f"{STATE}/presets/{last}/{app}"; os.makedirs(d, exist_ok=True); shutil.copy2(p, f"{d}/{name}"); saved += 1
+            src = f"{STATE}/presets/{mode}/{app}/{name}"
+            if os.path.isfile(src): os.makedirs(os.path.dirname(p), exist_ok=True); shutil.copy2(src, p); back += 1
+    return saved, back
+
+
+def main(vk):
+    mode = "nvidia" if "nvidia" in vk else "amd"
+    os.makedirs(STATE, exist_ok=True)
+    try: last = open(f"{STATE}/gpu-mode").read().strip()
+    except OSError: last = ""
+    s = settings()
+    if steam_running():   # ponytail: the wrapper runs before Steam; a running Steam means "not this time", never half a swap
+        log(f"{mode}: Steam is running, nothing changed"); return
+    if s.get("shader_keep"):
+        out, back = keep_shaders(mode)
+        log(f"{mode}: shaders: {out} kept aside, {back} put back; {keep_bucket(mode)}")
+    if s.get("game_presets_on") and last != mode and s.get("game_presets"):
+        saved, back = keep_presets(mode, last, s["game_presets"])
+        log(f"{mode} (was {last or '?'}): game settings: {saved} files saved, {back} put back")
+    open(f"{STATE}/gpu-mode", "w").write(mode)
+
+
+def selftest():
+    global H, STEAM, STATE, steam_running
+    steam_running = lambda: False   # the machine running the test may well have Steam open
+    with tempfile.TemporaryDirectory() as t:
+        H, STEAM, STATE = t, f"{t}/.local/share/Steam", f"{t}/.local/state/nv-egpu-buddy"
+        sc = f"{STEAM}/steamapps/shadercache/100"
+        w = lambda p, c="x": (os.makedirs(os.path.dirname(p), exist_ok=True), open(p, "w").write(c))
+        w(f"{sc}/nvidiav1/GLCache/aaaa1111aaaa1111/f"); w(f"{sc}/fozpipelinesv6/f"); os.makedirs(f"{sc}/mesa_shader_cache_sf")
+        w(f"{STEAM}/config/config.vdf", '"x"\n{\n\t"CurrentBucketGPU"\t\t"gpuN"\n\t"CurrentBucketDriver"\t\t"L2:aaaa1111aaaa1111;G7:V6"\n}\n')
+        game = f"{t}/game/settings.ini"; w(game, "high")
+        w(f"{t}/.config/egpu-buddy/plugin.json", json.dumps({"shader_keep": True, "game_presets_on": True, "game_presets": {"100": [game]}}))
+        main("/usr/share/vulkan/icd.d/nvidia_icd.json")                   # first session: on the eGPU
+        assert nonempty(f"{sc}/nvidiav1")
+        main("radeon_icd.x86_64.json")                                    # handheld: NVIDIA's folder aside, eGPU settings saved
+        assert open(game).read() == "high", "no handheld copy yet: the files stay as they are"
+        w(game, "low")                                                    # (the user lowers the settings on the handheld)
+        assert not os.path.exists(f"{sc}/nvidiav1") and nonempty(f"{STEAM}/egpu-buddy-shaders/100/nvidiav1"), "nvidia kept"
+        assert nonempty(f"{sc}/fozpipelinesv6"), "shared shaders stay"
+        w(f"{sc}/mesa_shader_cache_sf/bbbb2222bbbb2222/f")                 # Steam on AMD: its own folder and record
+        v = open(f"{STEAM}/config/config.vdf").read().replace("gpuN", "gpuA").replace("aaaa1111aaaa1111", "bbbb2222bbbb2222")
+        open(f"{STEAM}/config/config.vdf", "w").write(v)
+        main("/usr/share/vulkan/icd.d/nvidia_icd.json")                   # back on the eGPU
+        assert nonempty(f"{sc}/nvidiav1/GLCache/aaaa1111aaaa1111"), "nvidia back"
+        assert nonempty(f"{STEAM}/egpu-buddy-shaders/100/mesa_shader_cache_sf"), "amd kept"
+        assert '"gpuN"' in open(f"{STEAM}/config/config.vdf").read(), "Steam record of the eGPU put back"
+        assert open(game).read() == "high", "eGPU settings back"
+        main("radeon_icd.x86_64.json")
+        assert open(game).read() == "low", "handheld settings back"
+        assert '"gpuA"' in open(f"{STEAM}/config/config.vdf").read(), "Steam record of the handheld put back"
+        release()                                                         # option off: the kept AMD folder goes back
+        assert nonempty(f"{sc}/mesa_shader_cache_sf/bbbb2222bbbb2222") and not os.path.exists(f"{STEAM}/egpu-buddy-shaders"), "released"
+        json.dump({}, open(f"{t}/.config/egpu-buddy/plugin.json", "w"))   # both off: nothing moves
+        before = sorted(os.walk(t)); main("/usr/share/vulkan/icd.d/nvidia_icd.json")
+        assert [x for x in sorted(os.walk(t)) if "nv-egpu-buddy" not in x[0]] == [x for x in before if "nv-egpu-buddy" not in x[0]], "off = untouched"
+    print("selftest ok")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--selftest"]: selftest()
+    elif sys.argv[1:2] == ["--release"]: release()
+    else:
+        try: main(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("VK_DRIVER_FILES", ""))
+        except Exception as ex:  # noqa: BLE001  the session must start whatever happens here
+            log(f"error: {ex!r}")

@@ -1,5 +1,5 @@
 import { ButtonItem, ConfirmModal, DialogButton, DropdownItem, Field, Focusable, ModalRoot, PanelSection, PanelSectionRow, SliderField, ToggleField, Router, showModal, staticClasses } from "@decky/ui";
-import { callable, definePlugin, toaster, useQuickAccessVisible } from "@decky/api";
+import { callable, definePlugin, openFilePicker, FileSelectionType, toaster, useQuickAccessVisible } from "@decky/api";
 import { useEffect, useState, useRef } from "react";
 import { FaCog, FaPlug } from "react-icons/fa";
 import qrcode from "qrcode-generator";
@@ -528,14 +528,35 @@ const maybeOfferSteamUi = async () => {
 
 // ROG Ally / XG Mobile: the page (main, details, setup, NVIDIA settings) is kept for the plugin's lifetime, so a re-render
 // of the panel does not drop the user back on the main page. Set from the status (ally_xgm); elsewhere it always opens on main.
-const keepPage: { on: boolean; tab: "main" | "details" | "setup" | "nvidia" | "amd" | "tv" } = { on: false, tab: "main" };
+// Setup > Games (every option OFF by default): each GPU keeps its own shaders / game settings, shader list, own QAM tab
+type GpuKeep = { available: boolean; shader_keep: boolean; game_presets_on: boolean; qam_tab: boolean; mode: string; start: string;
+  presets: { appid: string; name: string; path: string }[] };
+type ShaderRow = { appid: string; name: string; shared: number; amd: number; nvidia: number };
+const getGpuKeep = callable<[], GpuKeep>("get_gpu_keep");
+const setGpuKeep = callable<[string, boolean], Result>("set_gpu_keep");
+const getShaders = callable<[], { games: ShaderRow[]; game_running: boolean }>("get_shaders");
+const deleteShaders = callable<[string, string], Result>("delete_shaders");
+const addPreset = callable<[string], Result>("add_preset");
+const removePreset = callable<[string, string], Result>("remove_preset");
+const mb = (b: number) => b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.round(b / (1 << 20))} MB`;
+// EGPU Buddy's own Quick Access tab, the way Decky adds its own (Decky's internal tabs hook, as DeckyHub does). Decky
+// renamed or without it: nothing happens and the plugin stays in Decky's list as always.
+const QAM_TAB_ID = 0x45474255;   // "EGBU": clear of Steam's tabs and Decky's 999
+function QamPanel() {
+  return (<><div className={staticClasses.Title} style={{ position: "sticky", top: 0, paddingRight: 16 }}>{appName()}</div>
+    <Focusable style={{ paddingTop: 16 }}><Content /></Focusable></>);
+}
+const qamTab = (on: boolean) => { const h = (window as any).__TABS_HOOK_INSTANCE;
+  if (typeof h?.add !== "function" || typeof h?.removeById !== "function") return;
+  h.removeById(QAM_TAB_ID); if (on) h.add({ id: QAM_TAB_ID, title: null, content: <QamPanel />, icon: <FaPlug /> }); };
+const keepPage: { on: boolean; tab: "main" | "details" | "setup" | "nvidia" | "amd" | "tv" | "shaders" | "presets" } = { on: false, tab: "main" };
 // ROG Ally / XG Mobile: opening an NVIDIA settings dropdown remounts the menu there, which dropped the picked value before
 // Apply (SilverplayerX, 0.7.226: "nothing can be changed"). Kept here like the page, on that machine only.
 const keepNv: { v: Record<string, string | number> | null } = { v: null };
 function Content() {
   const visible = useQuickAccessVisible();
-  const [tab, setTab_] = useState<"main" | "details" | "setup" | "nvidia" | "amd" | "tv">(keepPage.on ? keepPage.tab : "main");
-  const setTab = (t: "main" | "details" | "setup" | "nvidia" | "amd" | "tv") => { ui(`page ${keepPage.tab} -> ${t}`); keepPage.tab = t; setTab_(t); };
+  const [tab, setTab_] = useState<"main" | "details" | "setup" | "nvidia" | "amd" | "tv" | "shaders" | "presets">(keepPage.on ? keepPage.tab : "main");
+  const setTab = (t: "main" | "details" | "setup" | "nvidia" | "amd" | "tv" | "shaders" | "presets") => { ui(`page ${keepPage.tab} -> ${t}`); keepPage.tab = t; setTab_(t); };
   useEffect(() => { ui(`menu mounted on page ${keepPage.on ? keepPage.tab : "main"} (kept: ${keepPage.on})`); return () => ui(`menu unmounted (page ${keepPage.tab})`); }, []);
   useEffect(() => { ui(`panel ${visible ? "open" : "closed"} (page ${keepPage.tab})`); }, [visible]);
   const [nv, setNv] = useState<NvSettings | null>(null);
@@ -571,6 +592,10 @@ function Content() {
   const [gr, setGr] = useState<{ enabled: boolean } | null>(null);
   const [sui, setSui] = useState<SteamUi | null>(null);
   const [lpad, setLpad] = useState<{ available: boolean; enabled: boolean } | null>(null);
+  const [gk, setGk] = useState<GpuKeep | null>(null);
+  const [shaders, setShaders] = useState<{ games: ShaderRow[]; game_running: boolean } | null>(null);
+  useEffect(() => { if (visible && ["setup", "shaders", "presets"].includes(tab)) getGpuKeep().then(setGk).catch(() => setGk(null)); }, [visible, tab]);
+  useEffect(() => { if (visible && tab === "shaders") getShaders().then(setShaders).catch(() => setShaders(null)); }, [visible, tab]);
   const [awake, setAwake] = useState<{ enabled: boolean; active: boolean; egpu: boolean; prev: number[] } | null>(null);
   useEffect(() => { if (visible && tab === "setup") getKeepAwake().then(setAwake).catch(() => setAwake(null)); }, [visible, tab]);
   const [tr, setTr] = useState<Trial | null>(null);
@@ -1151,6 +1176,45 @@ function Content() {
           <PanelSectionRow><ToggleField label="Best resolution and refresh rate on every screen" description="On by default. Steam runs big external screens (XR glasses in ultrawide, 1440p, 4K) at 1920x1080 and starts games there with black bars. With this on, Game Mode uses each screen's highest resolution and refresh rate, follows the glasses into and out of ultrawide, and games start at the screen's size. Games you set yourself are left alone; switching this off leaves Steam's settings as they are." checked={gr.enabled} onChange={(v) => run(async () => { const r = await setGameRes(v); setGr(await getGameRes()); return r; })} /></PanelSectionRow>
         </PanelSection>
       )}
+      {tab === "setup" && !nvb && gk?.available && (() => {
+        const tog = (key: string, v: boolean) => run(async () => { const r = await setGpuKeep(key, v); if (key === "qam_tab") qamTab(v); setGk(await getGpuKeep()); return r; });
+        return (<PanelSection title="eGPU and handheld (needs testing)">
+          <PanelSectionRow><ToggleField label="Keep each GPU's shaders" checked={gk.shader_keep} disabled={busy} onChange={(v) => tog("shader_keep", v)}
+            description="Off by default. Steam deletes the other GPU's compiled shaders on every switch between the eGPU and the handheld, so games show Processing Vulkan shaders again. On: each GPU keeps its own. Takes effect at the next Game Mode start." /></PanelSectionRow>
+          <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("shaders")}>Shader caches</ButtonItem></PanelSectionRow>
+          <PanelSectionRow><ToggleField label="Game settings per GPU" checked={gk.game_presets_on} disabled={busy} onChange={(v) => tog("game_presets_on", v)}
+            description="Off by default. On: the settings files you pick for a game are kept once for the eGPU and once for the handheld, and swapped at each switch (for example High on the eGPU, Low on the handheld)." /></PanelSectionRow>
+          {gk.game_presets_on && <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("presets")}>Settings files ({gk.presets.length})</ButtonItem></PanelSectionRow>}
+          <PanelSectionRow><ToggleField label="EGPU Buddy tab in Quick Access" checked={gk.qam_tab} disabled={busy} onChange={(v) => tog("qam_tab", v)}
+            description="Off by default. On: EGPU Buddy gets its own icon in the Quick Access menu, next to Decky's. It stays in Decky's list too." /></PanelSectionRow>
+        </PanelSection>);
+      })()}
+      {tab === "shaders" && (
+        <PanelSection title="Shader caches">
+          <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("setup")}>Back to setup</ButtonItem></PanelSectionRow>
+          <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Per game: shared (both GPUs use it), handheld (AMD) and eGPU (NVIDIA). Deleting is safe: Steam builds them again, which takes time at the next start.{shaders?.game_running ? " Exit the game to delete." : ""}</div></PanelSectionRow>
+          {!shaders && <PanelSectionRow><div className={staticClasses.Text}>Reading…</div></PanelSectionRow>}
+          {shaders && !shaders.games.length && <PanelSectionRow><div className={staticClasses.Text}>No shader caches.</div></PanelSectionRow>}
+          {shaders?.games.map((g) => <PanelSectionRow key={g.appid}>
+            <DropdownItem layout="below" label={`${g.name} · ${mb(g.shared + g.amd + g.nvidia)}`} disabled={busy || shaders.game_running}
+              description={`Shared ${mb(g.shared)} · handheld ${mb(g.amd)} · eGPU ${mb(g.nvidia)}`} selectedOption="keep"
+              rgOptions={[{ data: "keep", label: "Keep" }, { data: "amd", label: "Delete handheld (AMD)" }, { data: "nvidia", label: "Delete eGPU (NVIDIA)" },
+                { data: "shared", label: "Delete shared" }, { data: "all", label: "Delete all for this game" }]}
+              onChange={(o) => { if (o.data === "keep") return; showModal(<ConfirmModal strTitle={`Delete shaders: ${g.name}`} strDescription={`${o.label}. Steam builds them again at the next start.`}
+                onOK={() => run(async () => { const r = await deleteShaders(g.appid, o.data); setShaders(await getShaders()); return r; })} />); }} />
+          </PanelSectionRow>)}
+        </PanelSection>
+      )}
+      {tab === "presets" && gk && (
+        <PanelSection title="Game settings per GPU">
+          <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("setup")}>Back to setup</ButtonItem></PanelSectionRow>
+          <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Pick a game's settings file (graphics or video settings, often in its Proton prefix under compatdata). Never pick save files. At each switch the file is saved for the GPU you leave and the copy for the GPU you use is put back; the first time there is no copy, so the file stays as it is.</div></PanelSectionRow>
+          {gk.presets.map((x) => <PanelSectionRow key={x.appid + x.path}><ButtonItem layout="below" disabled={busy} description={x.path}
+            onClick={() => run(async () => { const r = await removePreset(x.appid, x.path); setGk(await getGpuKeep()); return r; })}>{x.name}: remove</ButtonItem></PanelSectionRow>)}
+          <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={async () => { try { const f = await openFilePicker(FileSelectionType.FILE, gk.start, true, true);
+            run(async () => { const r = await addPreset(f.realpath || f.path); setGk(await getGpuKeep()); return r; }); } catch { /* picker closed */ } }}>Add a settings file</ButtonItem></PanelSectionRow>
+        </PanelSection>
+      )}
       {tab === "setup" && nv?.available && (
         <PanelSection title="NVIDIA settings (experimental)">
           <PanelSectionRow><ButtonItem layout="below" onClick={() => { setNvEdit(null); setTab("nvidia"); }}>Open NVIDIA settings</ButtonItem></PanelSectionRow>
@@ -1428,6 +1492,7 @@ function Title() {
 
 export default definePlugin(() => {
   ui("plugin frontend loaded");
+  getGpuKeep().then((g) => { if (g.qam_tab) qamTab(true); }).catch(() => {});
   // Keep awake: Steam's own sleep timers stay at Never while it is on and an eGPU is mounted. No eGPU: paused (timers put
   // back, sleep block dropped) but the user's choice stays on, and it resumes when the eGPU is back (also after a reboot).
   // ponytail: 3 minutes of no eGPU before pausing — the Thunderbolt link can take minutes to come up after boot/replug
@@ -1462,6 +1527,6 @@ export default definePlugin(() => {
   title: <Title />,
   content: <Content />,
   icon: <FaPlug />,
-  onDismount() { clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
+  onDismount() { qamTab(false); clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
 };
 });

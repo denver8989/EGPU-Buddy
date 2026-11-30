@@ -17,6 +17,7 @@ if (api._version != API_VERSION) {
 }
 const callable = api.callable;
 const toaster = api.toaster;
+const openFilePicker = api.openFilePicker;
 const useQuickAccessVisible = api.useQuickAccessVisible;
 const definePlugin = (fn) => {
     return (...args) => {
@@ -2949,8 +2950,27 @@ const maybeOfferSteamUi = async () => {
         DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "Steam menu fix: restart Game Mode?", strDescription: "The Steam menu fix for Big Art mode is on, but Steam was started without it (after an update or a new attach). Restarting Game Mode applies it.", strOKButtonText: "Restart Game Mode", strCancelButtonText: "Later", onOK: async () => { suiOpen = false; const g = await restartGamemode(); toaster.toast({ title: appName(), body: g.message }); }, onCancel: () => { suiOpen = false; } }));
     }
 };
-// ROG Ally / XG Mobile: the page (main, details, setup, NVIDIA settings) is kept for the plugin's lifetime, so a re-render
-// of the panel does not drop the user back on the main page. Set from the status (ally_xgm); elsewhere it always opens on main.
+const getGpuKeep = callable("get_gpu_keep");
+const setGpuKeep = callable("set_gpu_keep");
+const getShaders = callable("get_shaders");
+const deleteShaders = callable("delete_shaders");
+const addPreset = callable("add_preset");
+const removePreset = callable("remove_preset");
+const mb = (b) => b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : `${Math.round(b / (1 << 20))} MB`;
+// EGPU Buddy's own Quick Access tab, the way Decky adds its own (Decky's internal tabs hook, as DeckyHub does). Decky
+// renamed or without it: nothing happens and the plugin stays in Decky's list as always.
+const QAM_TAB_ID = 0x45474255; // "EGBU": clear of Steam's tabs and Decky's 999
+function QamPanel() {
+    return (SP_JSX.jsxs(SP_JSX.Fragment, { children: [SP_JSX.jsx("div", { className: DFL.staticClasses.Title, style: { position: "sticky", top: 0, paddingRight: 16 }, children: appName() }), SP_JSX.jsx(DFL.Focusable, { style: { paddingTop: 16 }, children: SP_JSX.jsx(Content, {}) })] }));
+}
+const qamTab = (on) => {
+    const h = window.__TABS_HOOK_INSTANCE;
+    if (typeof h?.add !== "function" || typeof h?.removeById !== "function")
+        return;
+    h.removeById(QAM_TAB_ID);
+    if (on)
+        h.add({ id: QAM_TAB_ID, title: null, content: SP_JSX.jsx(QamPanel, {}), icon: SP_JSX.jsx(FaPlug, {}) });
+};
 const keepPage = { on: false, tab: "main" };
 // ROG Ally / XG Mobile: opening an NVIDIA settings dropdown remounts the menu there, which dropped the picked value before
 // Apply (SilverplayerX, 0.7.226: "nothing can be changed"). Kept here like the page, on that machine only.
@@ -2996,6 +3016,12 @@ function Content() {
     const [gr, setGr] = SP_REACT.useState(null);
     const [sui, setSui] = SP_REACT.useState(null);
     const [lpad, setLpad] = SP_REACT.useState(null);
+    const [gk, setGk] = SP_REACT.useState(null);
+    const [shaders, setShaders] = SP_REACT.useState(null);
+    SP_REACT.useEffect(() => { if (visible && ["setup", "shaders", "presets"].includes(tab))
+        getGpuKeep().then(setGk).catch(() => setGk(null)); }, [visible, tab]);
+    SP_REACT.useEffect(() => { if (visible && tab === "shaders")
+        getShaders().then(setShaders).catch(() => setShaders(null)); }, [visible, tab]);
     const [awake, setAwake] = SP_REACT.useState(null);
     SP_REACT.useEffect(() => { if (visible && tab === "setup")
         getKeepAwake().then(setAwake).catch(() => setAwake(null)); }, [visible, tab]);
@@ -3258,7 +3284,22 @@ function Content() {
                             setAwake(a);
                             await (v ? steamSleep(0, 0) : steamSleep(a.prev[0], a.prev[1]));
                             return r;
-                        }) }) }) })), tab === "setup" && gr && (SP_JSX.jsx(DFL.PanelSection, { title: "Games", children: SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Best resolution and refresh rate on every screen", description: "On by default. Steam runs big external screens (XR glasses in ultrawide, 1440p, 4K) at 1920x1080 and starts games there with black bars. With this on, Game Mode uses each screen's highest resolution and refresh rate, follows the glasses into and out of ultrawide, and games start at the screen's size. Games you set yourself are left alone; switching this off leaves Steam's settings as they are.", checked: gr.enabled, onChange: (v) => run(async () => { const r = await setGameRes(v); setGr(await getGameRes()); return r; }) }) }) })), tab === "setup" && nv?.available && (SP_JSX.jsxs(DFL.PanelSection, { title: "NVIDIA settings (experimental)", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => { setNvEdit(null); setTab("nvidia"); }, children: "Open NVIDIA settings" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", opacity: 0.8 }, children: nv.active ? "Some settings are changed from their defaults." : "All on their defaults: nothing is changed." }) })] })), tab === "nvidia" && nv?.available && (() => {
+                        }) }) }) })), tab === "setup" && gr && (SP_JSX.jsx(DFL.PanelSection, { title: "Games", children: SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Best resolution and refresh rate on every screen", description: "On by default. Steam runs big external screens (XR glasses in ultrawide, 1440p, 4K) at 1920x1080 and starts games there with black bars. With this on, Game Mode uses each screen's highest resolution and refresh rate, follows the glasses into and out of ultrawide, and games start at the screen's size. Games you set yourself are left alone; switching this off leaves Steam's settings as they are.", checked: gr.enabled, onChange: (v) => run(async () => { const r = await setGameRes(v); setGr(await getGameRes()); return r; }) }) }) })), tab === "setup" && !nvb && gk?.available && (() => {
+                const tog = (key, v) => run(async () => { const r = await setGpuKeep(key, v); if (key === "qam_tab")
+                    qamTab(v); setGk(await getGpuKeep()); return r; });
+                return (SP_JSX.jsxs(DFL.PanelSection, { title: "eGPU and handheld (needs testing)", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Keep each GPU's shaders", checked: gk.shader_keep, disabled: busy, onChange: (v) => tog("shader_keep", v), description: "Off by default. Steam deletes the other GPU's compiled shaders on every switch between the eGPU and the handheld, so games show Processing Vulkan shaders again. On: each GPU keeps its own. Takes effect at the next Game Mode start." }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => setTab("shaders"), children: "Shader caches" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "Game settings per GPU", checked: gk.game_presets_on, disabled: busy, onChange: (v) => tog("game_presets_on", v), description: "Off by default. On: the settings files you pick for a game are kept once for the eGPU and once for the handheld, and swapped at each switch (for example High on the eGPU, Low on the handheld)." }) }), gk.game_presets_on && SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.ButtonItem, { layout: "below", onClick: () => setTab("presets"), children: ["Settings files (", gk.presets.length, ")"] }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "EGPU Buddy tab in Quick Access", checked: gk.qam_tab, disabled: busy, onChange: (v) => tog("qam_tab", v), description: "Off by default. On: EGPU Buddy gets its own icon in the Quick Access menu, next to Decky's. It stays in Decky's list too." }) })] }));
+            })(), tab === "shaders" && (SP_JSX.jsxs(DFL.PanelSection, { title: "Shader caches", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => setTab("setup"), children: "Back to setup" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: { fontSize: "12px", opacity: 0.8 }, children: ["Per game: shared (both GPUs use it), handheld (AMD) and eGPU (NVIDIA). Deleting is safe: Steam builds them again, which takes time at the next start.", shaders?.game_running ? " Exit the game to delete." : ""] }) }), !shaders && SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { className: DFL.staticClasses.Text, children: "Reading\u2026" }) }), shaders && !shaders.games.length && SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { className: DFL.staticClasses.Text, children: "No shader caches." }) }), shaders?.games.map((g) => SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.DropdownItem, { layout: "below", label: `${g.name} · ${mb(g.shared + g.amd + g.nvidia)}`, disabled: busy || shaders.game_running, description: `Shared ${mb(g.shared)} · handheld ${mb(g.amd)} · eGPU ${mb(g.nvidia)}`, selectedOption: "keep", rgOptions: [{ data: "keep", label: "Keep" }, { data: "amd", label: "Delete handheld (AMD)" }, { data: "nvidia", label: "Delete eGPU (NVIDIA)" },
+                                { data: "shared", label: "Delete shared" }, { data: "all", label: "Delete all for this game" }], onChange: (o) => {
+                                if (o.data === "keep")
+                                    return;
+                                DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: `Delete shaders: ${g.name}`, strDescription: `${o.label}. Steam builds them again at the next start.`, onOK: () => run(async () => { const r = await deleteShaders(g.appid, o.data); setShaders(await getShaders()); return r; }) }));
+                            } }) }, g.appid))] })), tab === "presets" && gk && (SP_JSX.jsxs(DFL.PanelSection, { title: "Game settings per GPU", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => setTab("setup"), children: "Back to setup" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", opacity: 0.8 }, children: "Pick a game's settings file (graphics or video settings, often in its Proton prefix under compatdata). Never pick save files. At each switch the file is saved for the GPU you leave and the copy for the GPU you use is put back; the first time there is no copy, so the file stays as it is." }) }), gk.presets.map((x) => SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs(DFL.ButtonItem, { layout: "below", disabled: busy, description: x.path, onClick: () => run(async () => { const r = await removePreset(x.appid, x.path); setGk(await getGpuKeep()); return r; }), children: [x.name, ": remove"] }) }, x.appid + x.path)), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: async () => {
+                                try {
+                                    const f = await openFilePicker(0 /* FileSelectionType.FILE */, gk.start, true, true);
+                                    run(async () => { const r = await addPreset(f.realpath || f.path); setGk(await getGpuKeep()); return r; });
+                                }
+                                catch { /* picker closed */ }
+                            }, children: "Add a settings file" }) })] })), tab === "setup" && nv?.available && (SP_JSX.jsxs(DFL.PanelSection, { title: "NVIDIA settings (experimental)", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", onClick: () => { setNvEdit(null); setTab("nvidia"); }, children: "Open NVIDIA settings" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx("div", { style: { fontSize: "12px", opacity: 0.8 }, children: nv.active ? "Some settings are changed from their defaults." : "All on their defaults: nothing is changed." }) })] })), tab === "nvidia" && nv?.available && (() => {
                 const cur = nvEdit ?? nv.settings ?? {};
                 // every pick saves at once: a pick waiting for Apply was lost when the menu closed
                 const saveNv = (n) => {
@@ -3347,6 +3388,8 @@ function Title() {
 }
 var index = definePlugin(() => {
     ui("plugin frontend loaded");
+    getGpuKeep().then((g) => { if (g.qam_tab)
+        qamTab(true); }).catch(() => { });
     // Keep awake: Steam's own sleep timers stay at Never while it is on and an eGPU is mounted. No eGPU: paused (timers put
     // back, sleep block dropped) but the user's choice stays on, and it resumes when the eGPU is back (also after a reboot).
     // ponytail: 3 minutes of no eGPU before pausing — the Thunderbolt link can take minutes to come up after boot/replug
@@ -3431,7 +3474,7 @@ var index = definePlugin(() => {
         title: SP_JSX.jsx(Title, {}),
         content: SP_JSX.jsx(Content, {}),
         icon: SP_JSX.jsx(FaPlug, {}),
-        onDismount() { clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
+        onDismount() { qamTab(false); clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
     };
 });
 
