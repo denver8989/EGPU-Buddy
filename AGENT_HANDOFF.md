@@ -2,6 +2,13 @@
 
 Read this first, then `agent-context/ACTIVE_TASK.md`, `AGENTS.md`, and `CLAUDE.md`.
 
+## Checkpoint — 2026-11-30 (Claude on-device session_01Xtj5c2GBYWmjUXykQ3KMuT)
+
+- RELEASED 0.7.310 (SteamOS 620 driver base paths: driver lost every restart, issue #11; boot-enumerate never unbinds an in-use GPU) and 0.7.311 (Decky pre-release repair installed stable Decky: shared installer picks by file name). Both stand-in tested only.
+- EGPU-GPUKEEP on master 78b042c, NOT released, waiting for the owner's OK on the preview. Ledger has the test status and next steps.
+- Owner to confirm: keep the 0.7.310 in-use guard on every setup (reference-path bug in a shared script); reply on issue #11 still to post.
+- Nothing broke; no live machine changes beyond reading logs. No ownership retained.
+
 ## Checkpoint — 2026-11-23 (Claude remote session_01VL2HtjLTr9tZCDReBmPqeS)
 
 - EGPU-ALREADYINSTALLED: the .run front end and get-egpu-buddy.sh detect an existing install (owner request: a user ran all 3 install methods). RELEASED as 0.7.309 on 2026-11-23 through the Actions workflow (owner asked: LG2 offline; 34 s run). install.sh, plugin, selfheal, updater untouched. Stand-in tested only. Details + one pre-existing bug found (front end VERSION overwritten by /etc/os-release on Bazzite, not fixed) in the ledger.
