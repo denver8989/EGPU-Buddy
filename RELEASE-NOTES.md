@@ -1,3 +1,7 @@
+0.7.311 — Fix: Decky's pre-release for Steam beta clients was never installed.
+
+- Fixed: on a Steam or SteamOS beta, when Decky's menu did not load, EGPU Buddy reinstalled Decky's stable release instead of its pre-release (Decky merged its installers, and they now choose by file name). It now installs the pre-release (4.0.0-pre1, the one for the new Steam betas) and reloads Game Mode once no game is running, so Decky's menu comes back. (Only when Decky's menu did not load on a beta channel; nothing changes otherwise.)
+
 0.7.310 — Fix: SteamOS asked for the driver again after every restart; restart with the eGPU connected.
 
 - Fixed: on SteamOS installs made since 0.7.306 (NVIDIA driver 620), the driver was gone after every restart and EGPU Buddy asked to install it again; the eGPU also only came up after a dock power cycle. The boot self-repair looked for the driver in the old place and never put the 620 driver back; it does now, on the first boot after this update. The same mistake kept EGPU Buddy's Game Mode (gamescope) fix from being built on those installs. (SteamOS only; CachyOS / Arch and Bazzite unchanged.)

@@ -148,13 +148,15 @@ def _decky_watchdog_tick():
         decky.logger.info(f"decky watchdog: Steam and SteamOS are on their stable channel; putting Decky's stable release back (was pre-release {ours})")
         _spawn_root_job("decky-stable", [DECKY_REPAIR, "--stable"]); return
     if _decky_ui["seen"]: return                                   # the UI is loading: nothing to do
-    if not want or now - d.get("decky_repair_last", 0) < 86400: return
+    # "decky_pre_last" (was decky_repair_last): the attempts before 0.7.311 installed stable Decky by mistake, so their
+    # once-a-day mark must not hold back the first real one
+    if not want or now - d.get("decky_pre_last", 0) < 86400: return
     try:
         rels = json.loads(_get("https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases", 20).decode())
         tag = next((r.get("tag_name", "") for r in rels if r.get("prerelease")), "")
     except Exception as ex:  # noqa: BLE001
         decky.logger.info(f"decky watchdog: release check failed: {ex}"); return
-    d["decky_repair_last"] = now
+    d["decky_pre_last"] = now
     if tag and tag != installed: d["decky_prerelease_by_us"] = tag   # cleared above if it does not stay installed
     _save_settings(d)
     if not tag or tag == installed:

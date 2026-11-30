@@ -15,12 +15,15 @@ log(){ printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 [ -d "$H" ] && [ -f "$UNIT" ] || { log "Decky Loader is not installed here; nothing done"; exit 0; }
 log "=== Decky Loader $KIND (installed: $(cat "$H/.loader.version" 2>/dev/null || echo ?)) ==="
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-curl -fsSL --max-time 60 -o "$T/install.sh" https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/download/install_$KIND.sh \
+# Kept under its own name: Decky's installer is one shared script now and picks pre-release or stable from its FILE NAME
+# ("prerelease" in it). Saved as install.sh it installed the stable release every time (seen 2026-11-30: 3.3.1, not 4.0.0-pre1).
+I="$T/install_$KIND.sh"
+curl -fsSL --max-time 60 -o "$I" https://github.com/SteamDeckHomebrew/decky-installer/releases/latest/download/install_$KIND.sh \
   || { log "could not download Decky's installer; nothing changed"; exit 0; }
-head -1 "$T/install.sh" | grep -q '^#!' || { log "the downloaded installer is not a script; nothing changed"; exit 0; }
+head -1 "$I" | grep -q '^#!' || { log "the downloaded installer is not a script; nothing changed"; exit 0; }
 rm -rf "$BK"; mkdir -p "$BK"; cp -a "$H" "$BK/services" && cp -a "$UNIT" "$BK/plugin_loader.service" || { log "backup failed; nothing changed"; exit 0; }
 # Decky's installer takes the user from SUDO_USER (it is normally run through sudo)
-SUDO_USER=$U bash "$T/install.sh" >> "$LOG" 2>&1; rc=$?
+SUDO_USER=$U bash "$I" >> "$LOG" 2>&1; rc=$?
 ok=0
 for _ in $(seq 1 30); do
   [ "$(stat -c %s "$H/PluginLoader" 2>/dev/null || echo 0)" -gt 1000000 ] && systemctl is-active --quiet plugin_loader && { ok=1; break; }; sleep 2
@@ -29,6 +32,22 @@ if [ "$ok" = 1 ]; then
   [ "$(cat "$H/.loader.version" 2>/dev/null)" = "$(cat "$BK/services/.loader.version" 2>/dev/null)" ] \
     && log "Decky Loader unchanged (installer rc $rc), still running" \
     || log "Decky Loader $(cat "$H/.loader.version" 2>/dev/null) installed and running (installer rc $rc)"
+  NEWV=$(cat "$H/.loader.version" 2>/dev/null)
+  if [ "$KIND" = prerelease ]; then
+    case "$NEWV" in *-pre*) ;; *) log "the installer put $NEWV in place, not a pre-release (Decky has no newer pre-release than its stable one)"; exit 0 ;; esac
+    # This runs only because Decky's interface did not load in Game Mode: reload Game Mode once so Steam starts with the
+    # new loader, never while a game, an eGPU attach or a detach runs (the same rules as the gamescope repair's reload)
+    for _ in $(seq 1 720); do
+      pgrep -n -x 'gamescope(-wl)?' >/dev/null || { log "Game Mode is not running: the new Decky loads at its next start"; exit 0; }
+      if ! /usr/local/sbin/egpu-game-running && [ ! -e /run/nvegpu/gm-attach-pending ] && ! grep -qE '"state":"(SWITCHING|DETACHING)"' /run/nvegpu/gm-status.json 2>/dev/null; then
+        log "no game running: reloading Game Mode for Decky $NEWV"
+        /usr/local/sbin/egpu-gamemode-switch >> "$LOG" 2>&1 && log "Game Mode reloaded" || log "Game Mode reload did not complete (rc $?)"
+        exit 0
+      fi
+      sleep 30
+    done
+    log "a game kept running for 6 hours: the new Decky loads at the next Game Mode start"
+  fi
   exit 0
 fi
 log "the new Decky Loader did not come up (installer rc $rc): restoring the previous one"
