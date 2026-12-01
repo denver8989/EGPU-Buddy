@@ -16,7 +16,7 @@ mode, anything else = the handheld's AMD GPU). Both parts are OFF by default (Se
   egpu-mode-keep --release            put every kept shader folder back (option off, uninstall)
   egpu-mode-keep --selftest           checks in a temporary home
 """
-import json, os, re, shutil, sys, tempfile, time
+import glob, json, os, re, shutil, sys, tempfile, time
 
 H = os.environ.get("EGPU_KEEP_HOME") or os.path.expanduser("~")
 STEAM = f"{H}/.local/share/Steam"
@@ -103,6 +103,14 @@ def bucket_owner(driver):
     return ""
 
 
+def vdf_block(txt, key="ShaderCacheManager"):
+    """(start, end) of a  "key" { ... }  block. Idea from avishai0258/steamos-egpu-manager (MIT): Steam's whole shader
+    block per GPU, so its "ProcessingQueue" (every game queued again at the last GPU change) is put back too."""
+    m = re.search(rf'^([ \t]*)"{key}"[ \t]*\r?\n\1\{{[ \t]*\r?\n', txt, re.M)
+    c = m and re.compile(rf'^{re.escape(m.group(1))}\}}[ \t]*\r?\n', re.M).search(txt, m.end())
+    return (m.start(), c.end()) if c else None
+
+
 def keep_bucket(mode):
     cfg = f"{STEAM}/config/config.vdf"
     try: txt = open(cfg).read()
@@ -114,11 +122,14 @@ def keep_bucket(mode):
     sf = f"{STATE}/steam-shader-buckets.json"
     try: saved = json.load(open(sf))
     except Exception: saved = {}
-    if owner: saved[owner] = cur
+    b = vdf_block(txt)
+    if owner: saved[owner] = {**cur, "block": txt[b[0]:b[1]] if b else ""}
     json.dump(saved, open(sf, "w"))
     want = saved.get(mode)
-    if owner == mode or not want or want == cur: return f"record kept ({owner or 'unknown GPU'})"
-    for k in keys: txt = re.sub(rf'("{k}"\s+")[^"]*(")', lambda m, v=want[k]: m.group(1) + v + m.group(2), txt, count=1)
+    if owner == mode or not want or {k: want.get(k) for k in keys} == cur: return f"record kept ({owner or 'unknown GPU'})"
+    if b and want.get("block"): txt = txt[:b[0]] + want["block"] + txt[b[1]:]
+    else:
+      for k in keys: txt = re.sub(rf'("{k}"\s+")[^"]*(")', lambda m, v=want[k]: m.group(1) + v + m.group(2), txt, count=1)
     if not os.path.exists(cfg + ".bak-egpu-buddy"): shutil.copy2(cfg, cfg + ".bak-egpu-buddy")
     tmp = cfg + ".egpu-tmp"; open(tmp, "w").write(txt); shutil.copystat(cfg, tmp); os.replace(tmp, cfg)
     return f"record put back for {mode} (was {owner or 'unknown GPU'})"
@@ -147,6 +158,11 @@ def main(vk):
     if s.get("shader_keep"):
         out, back = keep_shaders(mode)
         log(f"{mode}: shaders: {out} kept aside, {back} put back; {keep_bucket(mode)}")
+        # Steam leaves its shared-memory files in RAM each time it is killed (every switch restarts it): 74 files,
+        # 499 MB on the owner's machine. Steam is not running here, so nothing uses them. (Same idea as above.)
+        for f in glob.glob(f"/dev/shm/u{os.getuid()}-Shm_*"):
+            try: os.remove(f)
+            except OSError: pass
     if s.get("game_presets_on") and last != mode and s.get("game_presets"):
         saved, back = keep_presets(mode, last, s["game_presets"])
         log(f"{mode} (was {last or '?'}): game settings: {saved} files saved, {back} put back")
@@ -161,7 +177,7 @@ def selftest():
         sc = f"{STEAM}/steamapps/shadercache/100"
         w = lambda p, c="x": (os.makedirs(os.path.dirname(p), exist_ok=True), open(p, "w").write(c))
         w(f"{sc}/nvidiav1/GLCache/aaaa1111aaaa1111/f"); w(f"{sc}/fozpipelinesv6/f"); os.makedirs(f"{sc}/mesa_shader_cache_sf")
-        w(f"{STEAM}/config/config.vdf", '"x"\n{\n\t"CurrentBucketGPU"\t\t"gpuN"\n\t"CurrentBucketDriver"\t\t"L2:aaaa1111aaaa1111;G7:V6"\n}\n')
+        w(f"{STEAM}/config/config.vdf", '"x"\n{\n\t"ShaderCacheManager"\n\t{\n\t\t"CurrentBucketGPU"\t\t"gpuN"\n\t\t"CurrentBucketDriver"\t\t"L2:aaaa1111aaaa1111;G7:V6"\n\t\t"ProcessingQueue"\t\t""\n\t}\n}\n')
         game = f"{t}/game/settings.ini"; w(game, "high")
         w(f"{t}/.config/egpu-buddy/plugin.json", json.dumps({"shader_keep": True, "game_presets_on": True, "game_presets": {"100": [game]}}))
         main("/usr/share/vulkan/icd.d/nvidia_icd.json")                   # first session: on the eGPU
@@ -172,16 +188,18 @@ def selftest():
         assert not os.path.exists(f"{sc}/nvidiav1") and nonempty(f"{STEAM}/egpu-buddy-shaders/100/nvidiav1"), "nvidia kept"
         assert nonempty(f"{sc}/fozpipelinesv6"), "shared shaders stay"
         w(f"{sc}/mesa_shader_cache_sf/bbbb2222bbbb2222/f")                 # Steam on AMD: its own folder and record
-        v = open(f"{STEAM}/config/config.vdf").read().replace("gpuN", "gpuA").replace("aaaa1111aaaa1111", "bbbb2222bbbb2222")
+        v = open(f"{STEAM}/config/config.vdf").read().replace("gpuN", "gpuA").replace("aaaa1111aaaa1111", "bbbb2222bbbb2222").replace('Queue"\t\t""', 'Queue"\t\t"100;"')
         open(f"{STEAM}/config/config.vdf", "w").write(v)
         main("/usr/share/vulkan/icd.d/nvidia_icd.json")                   # back on the eGPU
         assert nonempty(f"{sc}/nvidiav1/GLCache/aaaa1111aaaa1111"), "nvidia back"
         assert nonempty(f"{STEAM}/egpu-buddy-shaders/100/mesa_shader_cache_sf"), "amd kept"
         assert '"gpuN"' in open(f"{STEAM}/config/config.vdf").read(), "Steam record of the eGPU put back"
+        assert 'Queue"\t\t""' in open(f"{STEAM}/config/config.vdf").read(), "the eGPU's empty processing queue put back"
         assert open(game).read() == "high", "eGPU settings back"
         main("radeon_icd.x86_64.json")
         assert open(game).read() == "low", "handheld settings back"
         assert '"gpuA"' in open(f"{STEAM}/config/config.vdf").read(), "Steam record of the handheld put back"
+        assert open(f"{STEAM}/config/config.vdf").read().endswith("\t}\n}\n"), "vdf structure intact"
         release()                                                         # option off: the kept AMD folder goes back
         assert nonempty(f"{sc}/mesa_shader_cache_sf/bbbb2222bbbb2222") and not os.path.exists(f"{STEAM}/egpu-buddy-shaders"), "released"
         json.dump({}, open(f"{t}/.config/egpu-buddy/plugin.json", "w"))   # both off: nothing moves

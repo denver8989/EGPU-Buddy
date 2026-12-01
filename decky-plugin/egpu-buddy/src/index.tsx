@@ -2,6 +2,7 @@ import { ButtonItem, ConfirmModal, DialogButton, DropdownItem, Field, Focusable,
 import { callable, definePlugin, openFilePicker, FileSelectionType, toaster, useQuickAccessVisible } from "@decky/api";
 import { useEffect, useState, useRef } from "react";
 import { FaCog, FaPlug } from "react-icons/fa";
+import { BsGpuCard } from "react-icons/bs";
 import qrcode from "qrcode-generator";
 
 type Status = {
@@ -529,7 +530,7 @@ const maybeOfferSteamUi = async () => {
 // ROG Ally / XG Mobile: the page (main, details, setup, NVIDIA settings) is kept for the plugin's lifetime, so a re-render
 // of the panel does not drop the user back on the main page. Set from the status (ally_xgm); elsewhere it always opens on main.
 // Setup > Games (every option OFF by default): each GPU keeps its own shaders / game settings, shader list, own QAM tab
-type GpuKeep = { available: boolean; shader_keep: boolean; game_presets_on: boolean; qam_tab: boolean; mode: string; start: string;
+type GpuKeep = { available: boolean; shader_keep: boolean; game_presets_on: boolean; qam_tab: boolean; qam_tab_egpu_only: boolean; mode: string; start: string;
   presets: { appid: string; name: string; path: string }[] };
 type ShaderRow = { appid: string; name: string; shared: number; amd: number; nvidia: number };
 const getGpuKeep = callable<[], GpuKeep>("get_gpu_keep");
@@ -548,7 +549,12 @@ function QamPanel() {
 }
 const qamTab = (on: boolean) => { const h = (window as any).__TABS_HOOK_INSTANCE;
   if (typeof h?.add !== "function" || typeof h?.removeById !== "function") return;
-  h.removeById(QAM_TAB_ID); if (on) h.add({ id: QAM_TAB_ID, title: null, content: <QamPanel />, icon: <FaPlug /> }); };
+  h.removeById(QAM_TAB_ID); if (on) h.add({ id: QAM_TAB_ID, title: null, content: <QamPanel />, icon: <BsGpuCard /> }); };
+// the tab's options (read at load and on each change) and, with "only with an eGPU", the bus check every 5 s
+const tabPref = { on: false, egpuOnly: false, shown: false };
+const tabSync = async () => { const want = tabPref.on && (!tabPref.egpuOnly || (await getKeepAwake()).egpu);
+  if (want !== tabPref.shown) { tabPref.shown = want; qamTab(want); } };
+const tabPrefs = (g: GpuKeep) => { tabPref.on = !!g.qam_tab; tabPref.egpuOnly = !!g.qam_tab_egpu_only; return tabSync(); };
 const keepPage: { on: boolean; tab: "main" | "details" | "setup" | "nvidia" | "amd" | "tv" | "shaders" | "presets" } = { on: false, tab: "main" };
 // ROG Ally / XG Mobile: opening an NVIDIA settings dropdown remounts the menu there, which dropped the picked value before
 // Apply (SilverplayerX, 0.7.226: "nothing can be changed"). Kept here like the page, on that machine only.
@@ -1177,16 +1183,18 @@ function Content() {
         </PanelSection>
       )}
       {tab === "setup" && !nvb && gk?.available && (() => {
-        const tog = (key: string, v: boolean) => run(async () => { const r = await setGpuKeep(key, v); if (key === "qam_tab") qamTab(v); setGk(await getGpuKeep()); return r; });
+        const tog = (key: string, v: boolean) => run(async () => { const r = await setGpuKeep(key, v); const g = await getGpuKeep(); setGk(g); await tabPrefs(g); return r; });
         return (<PanelSection title="eGPU and handheld (needs testing)">
           <PanelSectionRow><ToggleField label="Keep each GPU's shaders" checked={gk.shader_keep} disabled={busy} onChange={(v) => tog("shader_keep", v)}
-            description="Off by default. Steam deletes the other GPU's compiled shaders on every switch between the eGPU and the handheld, so games show Processing Vulkan shaders again. On: each GPU keeps its own. Takes effect at the next Game Mode start." /></PanelSectionRow>
+            description="Off by default. Steam deletes the other GPU's compiled shaders on every switch between the eGPU and the handheld, so games show Processing Vulkan shaders again. On: each GPU keeps its own, and the memory Steam leaves behind at each restart is cleared. Takes effect at the next Game Mode start." /></PanelSectionRow>
           <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("shaders")}>Shader caches</ButtonItem></PanelSectionRow>
           <PanelSectionRow><ToggleField label="Game settings per GPU" checked={gk.game_presets_on} disabled={busy} onChange={(v) => tog("game_presets_on", v)}
             description="Off by default. On: the settings files you pick for a game are kept once for the eGPU and once for the handheld, and swapped at each switch (for example High on the eGPU, Low on the handheld)." /></PanelSectionRow>
           {gk.game_presets_on && <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("presets")}>Settings files ({gk.presets.length})</ButtonItem></PanelSectionRow>}
           <PanelSectionRow><ToggleField label="EGPU Buddy tab in Quick Access" checked={gk.qam_tab} disabled={busy} onChange={(v) => tog("qam_tab", v)}
             description="Off by default. On: EGPU Buddy gets its own icon in the Quick Access menu, next to Decky's. It stays in Decky's list too." /></PanelSectionRow>
+          {gk.qam_tab && <PanelSectionRow><ToggleField label="Only while an eGPU is attached" checked={gk.qam_tab_egpu_only} disabled={busy} onChange={(v) => tog("qam_tab_egpu_only", v)}
+            description="Off by default. On: the icon shows when an eGPU is plugged in and goes away when it is not." /></PanelSectionRow>}
         </PanelSection>);
       })()}
       {tab === "shaders" && (
@@ -1492,7 +1500,7 @@ function Title() {
 
 export default definePlugin(() => {
   ui("plugin frontend loaded");
-  getGpuKeep().then((g) => { if (g.qam_tab) qamTab(true); }).catch(() => {});
+  getGpuKeep().then(tabPrefs).catch(() => {});
   // Keep awake: Steam's own sleep timers stay at Never while it is on and an eGPU is mounted. No eGPU: paused (timers put
   // back, sleep block dropped) but the user's choice stays on, and it resumes when the eGPU is back (also after a reboot).
   // ponytail: 3 minutes of no eGPU before pausing — the Thunderbolt link can take minutes to come up after boot/replug
@@ -1508,6 +1516,7 @@ export default definePlugin(() => {
     try { await maybeOfferScreen(); } catch { /* backend not up yet */ }
     try { await maybeOfferSteamUi(); } catch { /* backend not up yet */ }
     try { await awakeCheck(); } catch { /* backend not up yet */ }
+    try { if (tabPref.on && tabPref.egpuOnly) await tabSync(); } catch { /* backend not up yet */ }
     try { const ch = await gameResSync(); for (const [id, res] of Object.entries(ch)) (window as any).SteamClient?.Apps?.SetAppResolutionOverride(Number(id), res); } catch { /* backend not up yet */ } }, 5000);
   // a game starting: match its Steam game resolution to the screen Game Mode is on (Setup option, on by default)
   const sc = (window as any).SteamClient, details = () => (window as any).appDetailsStore;

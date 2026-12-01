@@ -1,3 +1,9 @@
+0.7.313 — Quick Access tab: own icon, and an option to show it only with an eGPU. Shader keeping improved.
+
+- Changed: the Quick Access tab has its own GPU card icon (it was the same plug as Decky's).
+- New: Setup > "Only while an eGPU is attached": the Quick Access icon shows only while an eGPU is plugged in. (Off by default.)
+- Improved: "Keep each GPU's shaders" now also puts back Steam's list of games waiting for "Processing Vulkan shaders", so a switch no longer queues every game again. It also clears the memory Steam leaves behind each time it restarts (about 500 MB after a few switches). Ideas from avishai0258's eGPU Manager (MIT). (Only with that option on; off = unchanged.)
+
 0.7.312 — New (off by default, needs testing): keep shaders per GPU, game settings per GPU, Quick Access tab.
 
 - New: Setup > "Keep each GPU's shaders". Steam deletes the other GPU's compiled shaders at every switch between the eGPU and the handheld, so games show "Processing Vulkan shaders" again. With this on, each GPU keeps its own. (NVIDIA installs; off by default.)

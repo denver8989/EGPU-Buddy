@@ -2451,7 +2451,7 @@ def _lab_watch_default():
 # eGPU <-> handheld switch (egpu-mode-keep, run by the Game Mode session before Steam starts), a list of every game's
 # shader caches with delete, and EGPU Buddy's own Quick Access tab (frontend). Off: nothing here runs.
 MODE_KEEP = f"{USER_HOME}/.local/bin/egpu-mode-keep"
-GPU_KEEP_KEYS = ("shader_keep", "game_presets_on", "qam_tab")
+GPU_KEEP_KEYS = ("shader_keep", "game_presets_on", "qam_tab", "qam_tab_egpu_only")
 SHADER_KINDS = {"mesa_shader_cache_sf": "amd", "mesa_shader_cache": "amd", "nvidiav1": "nvidia"}   # the rest: shared by both
 def _steam_libs():
     st = f"{USER_HOME}/.local/share/Steam"; out = []
@@ -2792,8 +2792,9 @@ class Plugin:
         if key == "shader_keep" and not enabled and os.path.exists(MODE_KEEP):   # the kept folders go back to Steam
             _sh(["runuser", "-u", USER, "--", "python3", MODE_KEEP, "--release"], 120)
         msg = {"shader_keep": "Takes effect at the next Game Mode start.", "game_presets_on": "Takes effect at the next switch.",
-               "qam_tab": "Shown in Quick Access." if enabled else "Removed from Quick Access."}[key]
-        return {"ok": True, "message": msg if enabled or key == "qam_tab" else "Off: Steam handles it as before."}
+               "qam_tab": "Shown in Quick Access." if enabled else "Removed from Quick Access.",
+               "qam_tab_egpu_only": "Shown only while an eGPU is attached." if enabled else "Shown all the time."}[key]
+        return {"ok": True, "message": msg if enabled or key.startswith("qam_tab") else "Off: Steam handles it as before."}
 
     async def get_shaders(self):
         names = _app_names(); rows = {}
