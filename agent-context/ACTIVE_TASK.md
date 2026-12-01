@@ -1,3 +1,11 @@
+## 2026-12-01 — EGPU-GPUKEEP update: 0.7.313 RELEASED | waiting-tester | unclaimed | opt-in toggles only
+- Quick Access tab icon is now BsGpuCard (was FaPlug, the same as Decky's). New toggle qam_tab_egpu_only: the frontend polls get_keep_awake().egpu every 5 s and only shows the tab while an eGPU is on the bus.
+- Taken from avishai0258/steamos-egpu-manager (MIT, AMD-only):
+  - egpu-mode-keep now saves and restores Steam's whole ShaderCacheManager block per GPU, including ProcessingQueue (the owner's config had 14 games queued);
+  - with shader_keep on, it deletes /dev/shm/u$UID-Shm_* while Steam is not running (74 files, 499 MB were found on the owner's machine).
+- Not taken: the bigger cache-size limit (Steam already sets 5G / 10G), swapping the whole folder per GPU, and their vulkaninfo owner check (RADV only).
+- Not tested on hardware. The self-test passes, and vdf_block was checked read-only against the real config.vdf (braces balanced).
+
 ## 2026-11-30 — EGPU-GPUKEEP: per-GPU shader keeping, per-GPU game settings, Quick Access tab (all opt-in, off by default) | waiting-tester: 0.7.312 RELEASED 2026-11-30 (owner: "it needs to be released", owner will not test) | unclaimed | every NVIDIA install (toggle-gated; off = old code paths)
 - 2026-11-30 checkpoint: ON MASTER 78b042c, NOT released. Preview PNG sent to owner (Setup section, shader list with real LG2 sizes, QAM tab). Tested: egpu-mode-keep --selftest (swap both ways, Steam record restore, settings files, release, off = untouched); backend stand-in (list, delete per kind, refuse while a game runs, bad appid, preset paths inside/outside); npm build. NOT tested: real Game Mode switch with shader_keep on (does Steam stop pruning/requeueing with the restored record?), QAM tab in real Game Mode, Decky file picker. Next after OK: version bump + release notes + ./release-local.sh, then owner turns shader_keep on and switches eGPU<->handheld twice; check ~/.local/state/nv-egpu-buddy/mode-keep.log and Steam logs/shader_log.txt for "Pruning old".
 - Owner 2026-11-30 relayed 3 user feature requests (own QAM tab; shader manager + keep shaders per GPU; eGPU/iGPU game settings presets) and said: "fix this and add features gated behind optional toggle to prevent messing with what currently works and allow more testing".
