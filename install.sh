@@ -666,7 +666,9 @@ if want driver; then
     # SteamOS: the system partition has ~870 MB free (measured on Valve's 3.8.14 image) and an update replaces it, so the
     # driver goes into a system extension on /home, built in a SteamOS build root there. Nothing is written to /usr.
     say "== SteamOS: building the patched NVIDIA driver into a system extension on /home (10-20 minutes the first time, mostly downloads)"
-    sudo env EGPU_DRIVER_FORCE="${EGPU_DRIVER_FORCE:-0}" bash "$DRVDIR/install-steamos-sysext.sh" || { DRIVER_FAILED=1; echo "warning: the driver extension was not built (see above); the rest is installed. Do NOT connect the eGPU until it is."; }
+    # EGPU_DEFER_SWAP=1: built while the NVIDIA driver is loaded (an update of the main driver, a rebuild), the new image is
+    # swapped in at the next boot instead of under the running driver; with no driver loaded it is swapped in at once as before
+    sudo env EGPU_DRIVER_FORCE="${EGPU_DRIVER_FORCE:-0}" EGPU_DEFER_SWAP=1 bash "$DRVDIR/install-steamos-sysext.sh" || { DRIVER_FAILED=1; echo "warning: the driver extension was not built (see above); the rest is installed. Do NOT connect the eGPU until it is."; }
   elif command -v pacman >/dev/null; then say "== building the patched nvidia-open kernel modules (several minutes)"; EGPU_TARGET_USER="$USER_NAME" "$DRVDIR/install-patched-nvidia.sh" || echo "warning: patched driver build failed; the stock driver stays (safe detach works, cable yank may hang)"; else echo "the patched driver package needs pacman (Arch-based distro); skipping"; fi
 else
   # Do not cry wolf: on SteamOS the patched driver is delivered as a system extension, not as a

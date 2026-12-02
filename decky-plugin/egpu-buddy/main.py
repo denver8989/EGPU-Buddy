@@ -2451,8 +2451,15 @@ def _lab_watch_default():
     if _installed_vendor() != "nvidia" or not os.path.exists("/usr/local/sbin/egpu-driver-lab"): return
     try: dl = json.loads(_read(f"{USER_HOME}/.local/state/egpu-buddy/driver-lab.json") or "{}")
     except ValueError: dl = {}
-    if "watch" in dl: return   # on, or turned off in Advanced Tinkering: left as the user set it
     u = ["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()]]
+    if "watch" in dl:   # on, or turned off in Advanced Tinkering: left as the user set it
+        # on: one check right after each EGPU Buddy update (a new main driver moves the baseline; the daily timer could be
+        # a day away), so the beta the release notes name shows up now
+        ver, d = _read("/etc/nv-egpu-buddy/version").strip(), _settings()
+        if dl.get("watch") and ver and d.get("lab_checked_for") != ver:
+            d["lab_checked_for"] = ver; _save_settings(d)
+            _sh(u + ["systemctl", "--user", "start", "--no-block", "egpu-driver-lab-watch.service"], 15)
+        return
     _sh(u + ["/usr/local/sbin/egpu-driver-lab", "watch", "on"], 30)
     _sh(u + ["systemctl", "--user", "start", "--no-block", "egpu-driver-lab-watch.service"], 15)
     decky.logger.info("Driver Lab: release watch on by default (off in NVIDIA settings > Advanced Tinkering); first check started")
@@ -3514,6 +3521,10 @@ class Plugin:
         if _trial()["running"]: return {"ok": False, "message": "A driver change is running; it goes back by itself if the new driver fails."}
         if not _gamescope_running(): return {"ok": False, "message": "Start it from Game Mode."}
         if _game_running(): return {"ok": False, "message": "Close the running game first."}
+        # 610 / 615 are no longer offered (owner, 2026-12-02): only back to the 620 build an update replaced, or off a beta
+        t0 = _trial(); dd0 = _read("/etc/nv-egpu-buddy/driver-dir").strip()
+        if not (dd0.startswith("/") or (dd0 == "nvidia-open-egpu-620" and t0.get("olddir") == t0.get("newdir") == dd0 and t0.get("from", "").startswith("620."))):
+            return {"ok": False, "message": "There is no earlier 620 driver to return to."}
         _spawn_root_job("driver-trial", [TRIAL, "revert"])
         t = _trial()   # from 620: the driver the switch came from (egpu-driver-trial revert), 615 when not recorded
         back = ("610" if t.get("newdir") == "nvidia-open-egpu-620" and t.get("olddir") == "nvidia-open-egpu" else "615") \

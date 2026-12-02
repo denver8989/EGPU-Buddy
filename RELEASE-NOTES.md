@@ -1,3 +1,9 @@
+0.7.315 — Driver settings: no more return to 615 / 610; the beta driver shows up right after an update.
+
+- Changed: Setup & updates no longer offers a return to the older drivers 615 or 610. From the main driver, "Return" only appears to go back to the 620 build an update replaced. (NVIDIA installs.)
+- Fixed: the beta driver (620.85.02) only appeared after the Driver Lab's daily check, up to a day later. The check now also runs right after each EGPU Buddy update.
+- Fixed (SteamOS): an update that rebuilds the NVIDIA driver while the eGPU is in use now swaps the new driver in at the next restart, not under the running driver. (SteamOS only; CachyOS / Arch and Bazzite unchanged.)
+
 0.7.314 — NVIDIA main driver 620.73.04, beta 620.85.02; new "Test patch for vram"; resolution per screen in the desktop app.
 
 - New main driver: NVIDIA 620.73.04 with the eGPU patches. Machines on 620.70.06, 615 or 610 are offered the switch once in Game Mode; if it does not come up, the driver before comes back by itself. (NVIDIA installs on SteamOS / CachyOS / Arch; Bazzite unchanged.)

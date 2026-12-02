@@ -1134,7 +1134,7 @@ function Content() {
       {tab === "setup" && tr?.available && (
         <PanelSection title="NVIDIA driver">
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>
-            Main driver: {tr.main}. Fallback: {tr.fallback}.{tr.current === "beta" && tr.beta_now ? ` Beta: ${tr.beta_now}.` : ""} Running now: {tr.installed || "not installed"}.
+            Main driver: {tr.main}.{tr.current === "beta" && tr.beta_now ? ` Beta: ${tr.beta_now}.` : ""} Running now: {tr.installed || "not installed"}.
           </div></PanelSectionRow>
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>
             {tr.current === "beta" ? `You are on the beta driver ${tr.beta_now}: NVIDIA's newest release with EGPU Buddy's patches carried over by the Driver Lab. "Switch to driver ${tr.main}" goes back to the main driver.`
@@ -1155,11 +1155,12 @@ function Content() {
                 strDescription={`The eGPU is safely detached, the NVIDIA driver ${tr.main} is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now (${tr.main_update ? tr.installed : tr.current === "fallback" ? tr.fallback : tr.old}) is put back and attached again by itself. If the machine resets or hangs during the switch, it is put back at the next boot, before the eGPU is used. Keep the charger and the eGPU connected. Everything is logged to /var/log/egpu-driver-trial.log.`}
                 strOKButtonText="Switch now" bDestructiveWarning onOK={() => run(startTrial)} />)}>Switch to driver {tr.main}</ButtonItem></PanelSectionRow>
           )}
-          {tr.current !== "old" && tr.current !== "beta" && (
+          {/* 610 / 615 are no longer offered (owner, 2026-12-02): a return only to the 620 build an update replaced */}
+          {tr.current === "main" && !!tr.back && /^620\./.test(tr.back) && tr.back !== tr.main && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || gameUp || !s?.game_mode}
-              onClick={() => { const back = tr.back || (tr.current === "main" ? tr.fallback : tr.old);
+              onClick={() => { const back = tr.back;
                 showModal(<ConfirmModal strTitle={`Return to ${back}`} strDescription={`The eGPU is safely detached, the driver ${back} is put back (offline, a few minutes) and the eGPU is attached again.`}
-                  strOKButtonText="Return" onOK={() => run(revertTrial)} />); }}>{tr.current === "main" ? (tr.back && tr.back !== tr.fallback ? `Return to the previous driver ${tr.back}` : `Return to the fallback driver ${tr.fallback}`) : `Return to the previous driver ${tr.old}`}</ButtonItem></PanelSectionRow>
+                  strOKButtonText="Return" onOK={() => run(revertTrial)} />); }}>{`Return to the previous driver ${tr.back}`}</ButtonItem></PanelSectionRow>
           )}
           {tr.log && <PanelSectionRow><ButtonItem layout="below" onClick={() => setLogOpen(logOpen === "trial" ? "" : "trial")}>{logOpen === "trial" ? "Hide driver log" : "Show driver log"}</ButtonItem></PanelSectionRow>}
           {tr.log && logOpen === "trial" && <PanelSectionRow><div style={{ fontSize: "10px", whiteSpace: "pre-wrap", opacity: 0.8 }}>{tr.log}</div></PanelSectionRow>}
