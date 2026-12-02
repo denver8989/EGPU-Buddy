@@ -1,6 +1,8 @@
+diff --git a/kernel-open/common/inc/nvkms-kapi.h b/kernel-open/common/inc/nvkms-kapi.h
+index 210b0c5..b247afd 100644
 --- a/kernel-open/common/inc/nvkms-kapi.h
 +++ b/kernel-open/common/inc/nvkms-kapi.h
-@@ -1708,6 +1708,18 @@
+@@ -1708,6 +1708,18 @@ struct NvKmsKapiFunctionsTable {
          struct NvKmsKapiDevice *device,
          const NvU32 head,
          struct NvKmsKapiVblankIntrCallback *pCallback);
@@ -19,9 +21,11 @@
  };
  
  /** @} */
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-connector.c b/kernel-open/nvidia-drm/nvidia-drm-connector.c
+index e539193..8c3d1b4 100644
 --- a/kernel-open/nvidia-drm/nvidia-drm-connector.c
 +++ b/kernel-open/nvidia-drm/nvidia-drm-connector.c
-@@ -140,10 +140,95 @@
+@@ -140,10 +140,95 @@ nv_drm_connector_translate_output_bpc(enum nv_drm_connector_output_bpc bpc,
  }
  #endif /* NV_DRM_CONNECTOR_ATTACH_HDR_OUTPUT_METADATA_PROPERTY_PRESENT */
  
@@ -117,7 +121,7 @@
      drm_connector_unregister(connector);
  
      drm_connector_cleanup(connector);
-@@ -311,6 +396,16 @@
+@@ -313,6 +398,16 @@ done:
  
      nv_drm_free(pDetectParams);
  
@@ -134,6 +138,8 @@
      if (status == connector_status_disconnected &&
          nv_connector->modeset_permission_filep) {
          nv_drm_connector_revoke_permissions(dev, nv_connector);
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-connector.h b/kernel-open/nvidia-drm/nvidia-drm-connector.h
+index 8a0e27c..c21749e 100644
 --- a/kernel-open/nvidia-drm/nvidia-drm-connector.h
 +++ b/kernel-open/nvidia-drm/nvidia-drm-connector.h
 @@ -33,6 +33,13 @@
@@ -150,9 +156,9 @@
  #include "nvtypes.h"
  #include "nvkms-api-types.h"
  
-@@ -56,6 +63,14 @@
-     enum NvKmsContentProtection cp;
-     bool cp_event_pending;
+@@ -64,6 +71,14 @@ struct nv_drm_connector {
+      */
+     struct drm_property_blob *hdcp_topology_blob;
  
 +#if defined(NV_DRM_DP_CEC)
 +    /* NV-EGPU-Buddy: native AUX for the kernel's DP CEC-tunneling helper (nvidia_drm.dp_cec=1) */
@@ -165,7 +171,7 @@
      atomic_t connection_status_dirty;
  
      /**
-@@ -136,6 +151,10 @@
+@@ -143,6 +158,10 @@ int nv_drm_connector_update_topology_property(struct nv_drm_connector *nv_connec
                                                const void *topology);
  
  
@@ -176,9 +182,11 @@
  #endif /* NV_DRM_AVAILABLE */
  
  #endif /* __NVIDIA_DRM_CONNECTOR_H__ */
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-encoder.c b/kernel-open/nvidia-drm/nvidia-drm-encoder.c
+index e3ff2ca..6c949ba 100644
 --- a/kernel-open/nvidia-drm/nvidia-drm-encoder.c
 +++ b/kernel-open/nvidia-drm/nvidia-drm-encoder.c
-@@ -221,6 +221,10 @@
+@@ -221,6 +221,10 @@ nv_drm_add_encoder(struct drm_device *dev, NvKmsKapiDisplay hDisplay)
          goto failed_connector_encoder_attach;
      }
  
@@ -189,20 +197,24 @@
      /* Attach encoder and connector */
  
      ret = nv_drm_connector_attach_encoder(connector, encoder);
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-linux.c b/kernel-open/nvidia-drm/nvidia-drm-linux.c
+index aaa2fbd..1225c1a 100644
 --- a/kernel-open/nvidia-drm/nvidia-drm-linux.c
 +++ b/kernel-open/nvidia-drm/nvidia-drm-linux.c
-@@ -42,6 +42,11 @@
+@@ -41,6 +41,11 @@ MODULE_PARM_DESC(
+ module_param_named(fbdev, nv_drm_fbdev_module_param, bool, 0444);
  #endif
  
- MODULE_PARM_DESC(
++MODULE_PARM_DESC(
 +    dp_cec,
 +    "NV-EGPU-Buddy: HDMI-CEC through a DisplayPort-to-HDMI adapter that tunnels it over AUX (1 = enable, 0 = disable (default))");
 +module_param_named(dp_cec, nv_drm_dp_cec_module_param, bool, 0400);
 +
-+MODULE_PARM_DESC(
+ MODULE_PARM_DESC(
      vblank,
      "Enable drm vblank notification support (1 = enable, 0 = disable (default))");
- module_param_named(vblank, nv_drm_vblank_module_param, bool, 0444);
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-os-interface.c b/kernel-open/nvidia-drm/nvidia-drm-os-interface.c
+index 2cd576e..647eff2 100644
 --- a/kernel-open/nvidia-drm/nvidia-drm-os-interface.c
 +++ b/kernel-open/nvidia-drm/nvidia-drm-os-interface.c
 @@ -44,6 +44,7 @@
@@ -213,9 +225,11 @@
  bool nv_drm_vblank_module_param = false;
  bool nv_drm_color_pipeline_module_param = true;
  
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-os-interface.h b/kernel-open/nvidia-drm/nvidia-drm-os-interface.h
+index 1a630ce..164559b 100644
 --- a/kernel-open/nvidia-drm/nvidia-drm-os-interface.h
 +++ b/kernel-open/nvidia-drm/nvidia-drm-os-interface.h
-@@ -66,6 +66,8 @@
+@@ -66,6 +66,8 @@ extern bool nv_drm_fbdev_module_param;
  #endif
  /* Set to true when the vblank support feature is enabled. */
  extern bool nv_drm_vblank_module_param;
@@ -224,9 +238,11 @@
  #if defined(NV_DRM_HAS_COLOROP)
  /* Set to true when DRM color pipeline support is enabled. */
  extern bool nv_drm_color_pipeline_module_param;
+diff --git a/src/nvidia-modeset/include/nvkms-rm.h b/src/nvidia-modeset/include/nvkms-rm.h
+index 0385bf3..cc078bf 100644
 --- a/src/nvidia-modeset/include/nvkms-rm.h
 +++ b/src/nvidia-modeset/include/nvkms-rm.h
-@@ -36,6 +36,9 @@
+@@ -36,6 +36,9 @@ extern "C" {
  #define NVKMS_RM_HANDLE_SPACE_DEVICE(_i)    ((_i) + 1)
  #define NVKMS_RM_HANDLE_SPACE_FRAMELOCK(_i) (NV_MAX_DEVICES + (_i) + 1)
  
@@ -236,9 +252,11 @@
  NvBool nvWriteDPCDReg(NVConnectorEvoPtr pConnectorEvo,
                        NvU32 dpcdAddr,
                        NvU8 dpcdData);
+diff --git a/src/nvidia-modeset/interface/nvkms-api.h b/src/nvidia-modeset/interface/nvkms-api.h
+index b3b2767..e4ef7b0 100644
 --- a/src/nvidia-modeset/interface/nvkms-api.h
 +++ b/src/nvidia-modeset/interface/nvkms-api.h
-@@ -270,6 +270,7 @@
+@@ -270,6 +270,7 @@ enum NvKmsIoctlCommand {
      NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED,
      NVKMS_IOCTL_REGISTER_VBLANK_INTR_CALLBACK,
      NVKMS_IOCTL_UNREGISTER_VBLANK_INTR_CALLBACK,
@@ -246,7 +264,7 @@
  };
  
  
-@@ -4526,4 +4527,29 @@
+@@ -4526,4 +4527,29 @@ struct NvKmsUnregisterVblankIntrCallbackParams {
  };
  
  
@@ -276,9 +294,11 @@
 +};
 +
  #endif /* NVKMS_API_H */
+diff --git a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+index 210b0c5..b247afd 100644
 --- a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
 +++ b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
-@@ -1708,6 +1708,18 @@
+@@ -1708,6 +1708,18 @@ struct NvKmsKapiFunctionsTable {
          struct NvKmsKapiDevice *device,
          const NvU32 head,
          struct NvKmsKapiVblankIntrCallback *pCallback);
@@ -297,9 +317,11 @@
  };
  
  /** @} */
+diff --git a/src/nvidia-modeset/kapi/src/nvkms-kapi.c b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+index 539a15f..8423f12 100644
 --- a/src/nvidia-modeset/kapi/src/nvkms-kapi.c
 +++ b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
-@@ -1404,6 +1404,43 @@
+@@ -1404,6 +1404,43 @@ done:
      return NV_TRUE;
  }
  
@@ -343,7 +365,7 @@
  static NvBool GetConnectorInfo
  (
      struct NvKmsKapiDevice *device,
-@@ -4270,6 +4307,7 @@
+@@ -4287,6 +4324,7 @@ NvBool nvKmsKapiGetFunctionsTableInternal
      funcsTable->getDeviceResourcesInfo = GetDeviceResourcesInfo;
      funcsTable->getDisplays            = GetDisplays;
      funcsTable->getConnectorInfo       = GetConnectorInfo;
@@ -351,9 +373,11 @@
  
      funcsTable->getStaticDisplayInfo   = GetStaticDisplayInfo;
      funcsTable->getDynamicDisplayInfo  = GetDynamicDisplayInfo;
+diff --git a/src/nvidia-modeset/src/nvkms-rm.c b/src/nvidia-modeset/src/nvkms-rm.c
+index ad14da0..66b03a1 100644
 --- a/src/nvidia-modeset/src/nvkms-rm.c
 +++ b/src/nvidia-modeset/src/nvkms-rm.c
-@@ -1501,6 +1501,44 @@
+@@ -1501,6 +1501,44 @@ static NvBool ReadDPCDReg(NVConnectorEvoPtr pConnectorEvo,
      return TRUE;
  }
  
@@ -398,9 +422,11 @@
  NvBool nvWriteDPCDReg(NVConnectorEvoPtr pConnectorEvo,
                        NvU32 dpcdAddr,
                        NvU8 dpcdData)
+diff --git a/src/nvidia-modeset/src/nvkms.c b/src/nvidia-modeset/src/nvkms.c
+index 14c9f28..6b8db09 100644
 --- a/src/nvidia-modeset/src/nvkms.c
 +++ b/src/nvidia-modeset/src/nvkms.c
-@@ -1776,6 +1776,44 @@
+@@ -1776,6 +1776,44 @@ static NvBool QueryConnectorStaticData(struct NvKmsPerOpen *pOpen,
   * Get the connector dynamic data.  This information should reflects changes to
   * the connector over time (e.g. for DisplayPort MST devices).
   */
@@ -445,7 +471,7 @@
  static NvBool QueryConnectorDynamicData(struct NvKmsPerOpen *pOpen,
                                          void *pParamsVoid)
  {
-@@ -5062,6 +5100,7 @@
+@@ -5062,6 +5100,7 @@ NvBool nvKmsIoctl(
          ENTRY(NVKMS_IOCTL_FRAMEBUFFER_CONSOLE_DISABLED, FramebufferConsoleDisabled),
          ENTRY(NVKMS_IOCTL_REGISTER_VBLANK_INTR_CALLBACK, RegisterVblankIntrCallback),
          ENTRY(NVKMS_IOCTL_UNREGISTER_VBLANK_INTR_CALLBACK, UnregisterVblankIntrCallback),

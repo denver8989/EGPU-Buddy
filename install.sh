@@ -692,7 +692,12 @@ fi
 if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" != 1 ] && [ "${DRIVER_FAILED:-0}" != 1 ] \
    && { [ -d /home/.egpu-buddy/sysext ] || pacman -Q nvidia-open-egpu-dkms >/dev/null 2>&1; } && [ -f "$ROOT/packaging/nvidia-open-egpu-620/PKGBUILD" ]; then
   sudo rm -f /var/lib/nvegpu/driver-switch-615   # the 0.7.220 offer (615) is replaced by this one
-  if grep -qxE 'nvidia-open-egpu-620|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620   # on 620 or a beta
+  _mpv=$(sed -n 's/^pkgver=//p' "$ROOT/packaging/nvidia-open-egpu-620/PKGBUILD"); _ipv=$(modinfo -F version nvidia 2>/dev/null | head -1)
+  if grep -qx 'nvidia-open-egpu-620' /etc/nv-egpu-buddy/driver-dir 2>/dev/null && [ -n "$_ipv" ] && [ "$_ipv" != "$_mpv" ]; then
+    # on an older build of the main driver (620.70.06 when the main driver became 620.73.04): the same offer, once per
+    # new main version; the switch moves it (Safe Detach, build, attach, check, the one before back on failure)
+    [ -e "/var/lib/nvegpu/driver-update-$_mpv-offered" ] || { sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 "/var/lib/nvegpu/driver-update-$_mpv-offered" && say "== the main driver is now $_mpv (this machine runs $_ipv): the plugin offers the update in Game Mode (eGPU on, no game running)"; }
+  elif grep -qxE 'nvidia-open-egpu-620|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620   # on 620 or a beta
   elif [ ! -e /var/lib/nvegpu/driver-switch-620-done ]; then sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 && say "== driver 620 is now the main driver: the plugin offers the switch in Game Mode (eGPU on, no game running)"; fi
 fi
 

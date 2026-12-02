@@ -1,8 +1,8 @@
 diff --git a/kernel-open/nvidia-drm/nvidia-drm-drv.c b/kernel-open/nvidia-drm/nvidia-drm-drv.c
-index bd15448..052bab7 100644
+index 8825ef7..8e4fe64 100644
 --- a/kernel-open/nvidia-drm/nvidia-drm-drv.c
 +++ b/kernel-open/nvidia-drm/nvidia-drm-drv.c
-@@ -1072,7 +1072,21 @@ static void nv_drm_dev_unload(struct drm_device *dev)
+@@ -1076,7 +1076,21 @@ static void nv_drm_dev_unload(struct drm_device *dev)
          cancel_delayed_work_sync(&nv_dev->hotplug_event_work);
          cancel_delayed_work_sync(&nv_dev->content_protection_event_work);
          drm_kms_helper_poll_fini(dev);
@@ -25,7 +25,7 @@ index bd15448..052bab7 100644
  
          pDevice = READ_ONCE(nv_dev->pDevice);
          WRITE_ONCE(nv_dev->pDevice, NULL);
-@@ -2452,6 +2466,15 @@ static void nv_drm_dev_release(struct drm_device *dev)
+@@ -2456,6 +2470,15 @@ static void nv_drm_dev_release(struct drm_device *dev)
      }
  
      nv_dev = dev->dev_private;

@@ -1,5 +1,5 @@
 diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
-index febe65d..0f0de34 100644
+index 01387b3..cf98f1c 100644
 --- a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
 +++ b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
 @@ -595,6 +595,8 @@ struct nvkms_per_open {
@@ -84,7 +84,7 @@ index febe65d..0f0de34 100644
      ret = nvkms_ioctl_common(popen,
                               cmd,
 diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
-index 1d6937d..1238aa4 100644
+index 868b2a6..70237eb 100644
 --- a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
 +++ b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
 @@ -360,6 +360,7 @@ struct nvkms_per_open* nvkms_open_from_kapi
@@ -96,7 +96,7 @@ index 1d6937d..1238aa4 100644
  NvBool nvkms_ioctl_from_kapi
  (
 diff --git a/src/nvidia-modeset/kapi/src/nvkms-kapi.c b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
-index 99e8910..448ed94 100644
+index 25606e3..539a15f 100644
 --- a/src/nvidia-modeset/kapi/src/nvkms-kapi.c
 +++ b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
 @@ -687,6 +687,10 @@ static void FreeDeviceForSurpriseRemoval(struct NvKmsKapiDevice *device)
@@ -110,7 +110,7 @@ index 99e8910..448ed94 100644
      device->pKmsOpen = NULL;
  
      /* Lower the reference count of gpu - this is safe, no hardware access */
-@@ -3951,7 +3955,7 @@ void nvKmsKapiHandleEventQueueChange
+@@ -3968,7 +3972,7 @@ void nvKmsKapiHandleEventQueueChange
      struct NvKmsKapiDevice *device
  )
  {
@@ -120,7 +120,7 @@ index 99e8910..448ed94 100644
      }
  
 diff --git a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
-index 1d6937d..1238aa4 100644
+index 868b2a6..70237eb 100644
 --- a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
 +++ b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
 @@ -360,6 +360,7 @@ struct nvkms_per_open* nvkms_open_from_kapi

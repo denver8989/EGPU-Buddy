@@ -1,3 +1,19 @@
+## 2026-12-02 — EGPU-DRV62073 + EGPU-VRAMPATCH + EGPU-DESKRES | waiting-owner-review | on branch review/driver-620.73-vram-desktop-res (NOT on master, NOT released; owner: "do not deploy, reboot, publish or release")
+- Main driver 620.70.06 -> 620.73.04 (Driver Lab recipe, grade A; ran on the owner's LG2 2026-11-21..22). The owner chose to move 620.70.06 machines too: install.sh marks them once (driver-update-<ver>-offered) and the plugin's switch offer runs egpu-driver-trial start.
+  - The trial now handles an in-place update: OPV comes from modver / the recorded "from".
+  - SteamOS keeps the old image as egpu-nvidia.raw.prev, which is the automatic way back.
+  - A rebuild is refused while the installed version differs from the folder's (it would change the version under a loaded module).
+- Beta 620.85.02: the Driver Lab grades it A against 620.73.04 (all 10 patches exact, audit empty; run in a scratch HOME, not built). Users' watch offers it by itself.
+- Extras "Test patch for vram" (opt-in): patch 190 = NVIDIA PR #1542 @ 4e49e2a byte for byte (sha256 8867b63f...).
+  - Applied by the 620 PKGBUILD only when /etc/nv-egpu-buddy/vram-test-patch exists (SteamOS: copied into the build root), with -F0 after a dry run; already in the source = skipped; mismatch = build goes on without it.
+  - The path is held in $_vp so the Driver Lab does not port it as an always-on patch.
+  - The package records /usr/lib/nvidia-egpu/vram-test-patch. The plugin shows pending / built / active; active = loaded build-id found in the installed module file.
+  - Validated:
+    - the upstream reproducer: stock 620.70.06 / 620.73.04 / 620.85.02 HANG, patched PASS (mapping_list.c is identical in all three);
+    - real makepkg builds of 620.73.04 with and without the patch: intermapRegisterDmaMapping 0x208 -> 0x24f bytes, same in the final nvidia.ko; the patched build has 3 btreeInsert, 2 failure prints and 1 unlink (the unlink only on the inserted path).
+  - Not loaded on hardware, no game tests.
+- Desktop app (subagent): per-screen resolution dropdown (new privileged set-screen-mode) + the plugin's best-resolution toggle text. NVIDIA reference path only; offscreen-rendered with a stub backend, not clicked live.
+
 ## 2026-12-01 — EGPU-GPUKEEP update: 0.7.313 RELEASED | waiting-tester | unclaimed | opt-in toggles only
 - Quick Access tab icon is now BsGpuCard (was FaPlug, the same as Decky's). New toggle qam_tab_egpu_only: the frontend polls get_keep_awake().egpu every 5 s and only shows the tab while an eGPU is on the bus.
 - Taken from avishai0258/steamos-egpu-manager (MIT, AMD-only):

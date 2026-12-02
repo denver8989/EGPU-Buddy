@@ -11,7 +11,7 @@ pkgbase=nvidia-open-egpu
 pkgname=(
     'nvidia-open-egpu'
     'nvidia-open-egpu-dkms')
-pkgver=620.70.06
+pkgver=620.73.04
 pkgrel=1
 epoch=1
 pkgdesc='NVIDIA open kernel modules with thunderbolt 4 force egpu and hotplug patches'
@@ -31,19 +31,21 @@ source=("https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-
         '166-nvidia-drm-software-commit-during-removal.patch'
         '167-nvkms-detach-kapi-events-on-surprise-removal.patch'
         '180-nvidia-open-dp-cec-over-aux.patch'
+        '190-nvidia-rm-dma-mapping-unlink-only-if-inserted.patch'
         'nvidia-egpu-hotplug.rules'
         'nvidia-egpu-hotplug.sh')
-sha256sums=('d65c8bbea3abebc64f83119e4fb7ecb6601fc43d718dbecbec8e3758a246355e'
+sha256sums=('3a107b31b22d6f5c8da34e5e22a66e38ccdb7a92ee23266d0e064d3b9635c93f'
             '57af46b645b84b4ffa155dcb9206f4c783da13c05398af548f17201d50249e52'
             'e526184b7346ecd539fb77b18db2ed5ea310bb990ec570215ea95b9b1a2f845d'
             '450f2852d1c6643b0dca5b43755f11d49fd5912d0e6a0eab4c4897ea682cdaba'
             'ca757d2bef23c33b9f17c9c1cfbddbb1960402915c7350d9714a3424b24581b4'
-            'ece8e51fa4055c1f51614a0ec4437875dd8f9a955075a7407a342b8cb0c5979f'
-            '45743473d6a8b2fbae52467a72b969d25f4ae82becc1d15025cdbfe50b8c6afb'
-            '554f6132cf9e04c7a512b49e63aceba252c3806644e593ab648cfe4596401696'
+            'bde7435c88830204a9ea571ca6b9409ba31989e74a43858dc6e020d1269c4569'
+            '5158ec7ec6e679fbcc55fce81192ec13f6855841041ece3eb1900d08cb7633a5'
+            'a29c358b66432a0b050b198d4535d92d5c65193f06202ea3827fd5db3e79c896'
             '26f4f7c6a3c03f913333783852c9bddfc40bec6cc4a2487c2683fb91c7d7c2a8'
-            '53d7a9dd62408afa8391a878e9e6190e23f7297e7e73da2fe9e05995d0b25654'
-            'b80ab21fd0924120b55a7f23706aa69bcace736406120de603a73390f16edd14'
+            '2875f1579331170bcd4b5dde175c7783b44a6e33a9a547a4d71055cb1dc482ab'
+            'e416e958b89c89c1980da2e561008e351d0b0e5aad5866bd37cd38f017d9add3'
+            '8867b63f89b1ee84ec250cac3d7c2fcf9301d58099897d382e235de7ecaa6109'
             'f502e8062d6458792a08d54479eb82d16592e1981e46f3e9e3838cd7a3bd03eb'
             '31a057be4dce6e4e9587adf317cf2ed9df1dd2968e1e2866bad4e9fd7a6f47eb')
 
@@ -62,6 +64,21 @@ prepare() {
     patch -d "NVIDIA-kernel-module-source-${pkgver}" -Np1 -i "${srcdir}/167-nvkms-detach-kapi-events-on-surprise-removal.patch"
     # NV-EGPU-Buddy: HDMI-CEC through a CEC-capable DP-to-HDMI adapter (DP CEC-tunneling); off unless nvidia_drm.dp_cec=1
     patch -d "NVIDIA-kernel-module-source-${pkgver}" -Np1 -i "${srcdir}/180-nvidia-open-dp-cec-over-aux.patch"
+    # NV-EGPU-Buddy Extras "Test patch for vram" (opt-in, off by default): NVIDIA PR #1542 @ 4e49e2a (open, unmerged at
+    # 2026-12-02), a resource-manager error-path fix: a failed DMA-mapping insert no longer unlinks a DevMemoryTable node
+    # this call did not insert (#1540: btreeUnlink NULL dereference / RM lock hang at process exit). Applied only when
+    # install-patched-nvidia.sh put .vram-test-patch here; exact or not at all (-F0), never with fuzz. (Path in $_vp: the Driver
+    # Lab ports only the always-on patches, listed as -i "${srcdir}/..."; a beta recipe carries this file as it is.) Built into
+    # nv-kernel.o by build() below (the DKMS package ships that object, so the fix reaches every kernel's module).
+    _vp="${srcdir}/190-nvidia-rm-dma-mapping-unlink-only-if-inserted.patch" _vram="" _mlc="NVIDIA-kernel-module-source-${pkgver}/src/nvidia/src/kernel/rmapi/mapping_list.c"
+    if [ -e "${startdir}/.vram-test-patch" ]; then
+        if grep -q bDevMemoryTableNodeInserted "$_mlc"; then _vram="already in this source"
+        elif patch --dry-run -s -F0 -d "NVIDIA-kernel-module-source-${pkgver}" -Np1 -i "$_vp" >/dev/null; then
+            patch -s -F0 -d "NVIDIA-kernel-module-source-${pkgver}" -Np1 -i "$_vp"; _vram=applied
+        else _vram="skipped: this driver's source differs"; fi
+        echo "Test patch for vram: $_vram"
+        printf 'vram-test-patch %s\npatch %s\nsource %s\n' "$_vram" "$(sha256sum < "$_vp" | cut -c1-64)" "$(sha256sum < "$_mlc" | cut -c1-64)" > "${srcdir}/vram-test-patch.state"
+    fi
     
     # Substitute version placeholder in dkms.conf
     sed -i "s/@@PKGVER@@/${pkgver}/" "NVIDIA-kernel-module-source-${pkgver}/kernel-open/dkms.conf"
@@ -144,6 +161,11 @@ package_nvidia-open-egpu-dkms() {
         dkms-src/nvidia/nv-kernel.o_binary
     install -D -m644 "NVIDIA-kernel-module-source-${pkgver}/src/nvidia-modeset/_out/Linux_x86_64/nv-modeset-kernel.o" \
         dkms-src/nvidia-modeset/nv-modeset-kernel.o_binary
+    # "Test patch for vram" chosen: what was built, read by the plugin (built / pending / active)
+    if [ -s "${srcdir}/vram-test-patch.state" ]; then
+        { cat "${srcdir}/vram-test-patch.state"; echo "nv-kernel.o $(sha256sum < dkms-src/nvidia/nv-kernel.o_binary | cut -c1-64)"; } > "${srcdir}/vram-test-patch.built"
+        install -D -m644 "${srcdir}/vram-test-patch.built" "${pkgdir}/usr/lib/nvidia-egpu/vram-test-patch"
+    fi
     install -d -m755 "${pkgdir}/usr/src"
     cp -dr --no-preserve='ownership' dkms-src "${pkgdir}/usr/src/nvidia-${pkgver}"
     install -D -m644 "NVIDIA-kernel-module-source-${pkgver}/COPYING" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"

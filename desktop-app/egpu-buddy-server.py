@@ -203,7 +203,7 @@ def status():
             "update": jread("/run/nvegpu/update-status.json"), "installed": read("/etc/nv-egpu-buddy/version"), "gm": jread("/run/nvegpu/gm-status.json"), "last": dict(LAST), "show_seq": SHOW[0],
             # NV GPU Buddy track (experimental, built-in NVIDIA card): the window shows its name and hides the eGPU parts
             "track": "nv-gpu-buddy" if read("/etc/nv-egpu-buddy/track") == "nv-gpu-buddy" else "", "look": look(), "handheld": handheld_art()[0],
-            **update_state(read("/etc/nv-egpu-buddy/version")), **(screens(bdf if driver else "") if vendor in ("", "nvidia") and ref_path() else {}),
+            **update_state(read("/etc/nv-egpu-buddy/version")), **(screens(bdf if driver else "", modes=read("/etc/nv-egpu-buddy/track") != "nv-gpu-buddy" and read("/etc/nv-egpu-buddy/gpu-vendor") != "amd") if vendor in ("", "nvidia") and ref_path() else {}),
             # ROG Ally / XG Mobile: the screen Game Mode starts on (the plugin's "Show Game Mode on"); its desktop keeps its own screens
             **({**screens(bdf if driver else ""), "screens_game_only": True} if vendor in ("", "nvidia") and not ref_path() and is_ally() else {})}
 
@@ -225,7 +225,65 @@ def edid_inch(conn_dir):
     try: e = open(conn_dir + "/edid", "rb").read()[:128]; return round((e[21] ** 2 + e[22] ** 2) ** 0.5 / 2.54) if e[21] and e[22] else 0
     except (OSError, IndexError): return 0
 
-def screens(bdf):
+# Per-screen resolution and refresh (the plugin's Setup > Game screen > Settings). The mode list is the plugin's: EDID
+# parsing copied unchanged from decky-plugin/egpu-buddy/main.py (_VIC, _edid_modes; main.py imports decky, so it cannot be
+# imported here), filtered by the modes the kernel offers on that connector. Keep both copies the same.
+SCREEN_MODE = "/var/lib/nvegpu/screen-mode-"   # + connector: "W H Hz" (Game Mode session + desktop login; root-owned)
+# CTA-861 video codes (progressive modes from 720p up; most TVs list their best modes only this way)
+_VIC = {4: (1280, 720, 60), 19: (1280, 720, 50), 47: (1280, 720, 120), 16: (1920, 1080, 60), 31: (1920, 1080, 50),
+        32: (1920, 1080, 24), 33: (1920, 1080, 25), 34: (1920, 1080, 30), 63: (1920, 1080, 120), 64: (1920, 1080, 100),
+        93: (3840, 2160, 24), 94: (3840, 2160, 25), 95: (3840, 2160, 30), 96: (3840, 2160, 50), 97: (3840, 2160, 60),
+        114: (3840, 2160, 48), 117: (3840, 2160, 100), 118: (3840, 2160, 120), 98: (4096, 2160, 24), 99: (4096, 2160, 25),
+        100: (4096, 2160, 30), 101: (4096, 2160, 50), 102: (4096, 2160, 60), 115: (4096, 2160, 48), 218: (4096, 2160, 100),
+        219: (4096, 2160, 120), 194: (7680, 4320, 24), 195: (7680, 4320, 25), 196: (7680, 4320, 30), 197: (7680, 4320, 48),
+        198: (7680, 4320, 50), 199: (7680, 4320, 60), 200: (7680, 4320, 100), 201: (7680, 4320, 120)}
+
+
+def _edid_modes(e):
+    """(w, h, Hz) from every detailed timing: base block, CTA-861 and DisplayID (type I / VII) extensions."""
+    def dtd(d):
+        clk = (d[0] | d[1] << 8) * 10000
+        h, hb = d[2] | (d[4] >> 4) << 8, d[3] | (d[4] & 15) << 8
+        v, vb = d[5] | (d[7] >> 4) << 8, d[6] | (d[7] & 15) << 8
+        return (h, v, round(clk / ((h + hb) * (v + vb)))) if clk and h and v else None
+
+    def did(t, k):  # DisplayID detailed timing: 20 bytes, little-endian fields stored minus one
+        u = lambda o: (t[o] | t[o + 1] << 8) + 1
+        clk = ((t[0] | t[1] << 8 | t[2] << 16) + 1) * (k * 1000)
+        h, hb, v, vb = u(4), u(6), u(12), u(14)  # byte 3 = flags
+        return (h, v, round(clk / ((h + hb) * (v + vb))))
+    out = [dtd(e[i:i + 18]) for i in range(54, 126, 18) if e[i] or e[i + 1]]
+    vics = []
+    for x in range(128, len(e) - 127, 128):
+        blk = e[x:x + 128]
+        if blk[0] == 0x02 and blk[2] >= 4:  # CTA: DTDs from offset blk[2] to the padding
+            out += [dtd(blk[i:i + 18]) for i in range(blk[2], 110, 18) if blk[i] or blk[i + 1]]
+            i = 4
+            while i < blk[2]:  # data blocks: video codes (tag 2) and 4:2:0-only video codes (extended tag 14)
+                tag, n = blk[i] >> 5, blk[i] & 31
+                codes = blk[i + 1:i + 1 + n] if tag == 2 else blk[i + 2:i + 1 + n] if tag == 7 and blk[i + 1] == 14 else b""
+                vics += [_VIC.get(c - 128 if 129 <= c <= 192 else c) for c in codes]  # 129-192: "native" flag on VIC 1-64
+                i += 1 + n
+        elif blk[0] == 0x70:  # DisplayID: data blocks after the 5-byte section header
+            i, end = 5, 5 + blk[2]
+            while i + 3 <= end:
+                tag, n = blk[i], blk[i + 2]
+                if tag in (0x03, 0x22):  # type I (10 kHz units) / type VII (1 kHz units)
+                    out += [did(blk[j:j + 20], 10 if tag == 0x03 else 1) for j in range(i + 3, i + 3 + n - 19, 20)]
+                i += 3 + n
+    return [m for m in out if m], [m for m in vics if m]
+
+def screen_modes(conn_dir, conn):
+    """main.py get_screen_modes: the screen's EDID modes the kernel offers, biggest first; "saved" = the pick ("" = Automatic)."""
+    try: e = open(conn_dir + "/edid", "rb").read()
+    except OSError: e = b""
+    kernel = set(read(conn_dir + "/modes").split())
+    dtds, vics = _edid_modes(e) if len(e) >= 128 else ([], [])
+    modes = sorted({m for m in dtds + vics if f"{m[0]}x{m[1]}" in kernel}, key=lambda m: (-m[0] * m[1], -m[2]))
+    w = read(SCREEN_MODE + conn).split()
+    return {"modes": [f"{x}x{y}@{z}" for x, y, z in modes], "mode_saved": f"{w[0]}x{w[1]}@{w[2]}" if len(w) == 3 else ""}
+
+def screens(bdf, modes=False):
     """NVIDIA install: the screens the desktop (and Game Mode) can be put on, as in the plugin: the handheld's own screen, a
     screen on the handheld's USB-C port (XR glasses), the eGPU's monitors. "desktop_on": where KWin runs now."""
     import glob
@@ -242,6 +300,7 @@ def screens(bdf):
                         "desk": "handheld" if conn.startswith("eDP") else "both"})   # the desktop a pick needs (see desktop_on)
         elif card == ecard and not conn.startswith("eDP"):
             out.append({"name": conn, "kind": "egpu", "label": edid_name(d) or conn, "mode": best_mode(d), "port": conn.split("-")[0], "inch": edid_inch(d), "desk": "egpu"})
+        if modes and out and out[-1]["name"] == conn: out[-1].update(screen_modes(d, conn))   # NVIDIA reference path only (status())
     out.sort(key=lambda x: x["kind"] != "handheld")
     on = ""
     _, k, _ = sh(["pgrep", "-u", str(UID), "-x", "kwin_wayland"])
@@ -288,7 +347,7 @@ def action(p):
     a = (p or {}).get("action")
     if a == "show": SHOW[0] += 1; return {"ok": True}
     s = status()
-    if s.get("track") and a in ("safe-detach", "attach", "set-screen", "xgm-intro-seen"):   # NV GPU Buddy: eGPU-only actions
+    if s.get("track") and a in ("safe-detach", "attach", "set-screen", "set-screen-mode", "xgm-intro-seen"):   # NV GPU Buddy: eGPU-only actions
         return {"ok": False, "error": "not available in NV GPU Buddy mode"}
     if a == "safe-detach":
         if not s["present"]: return {"ok": False, "error": "no eGPU on the bus"}
@@ -407,6 +466,15 @@ def action(p):
         subprocess.Popen(OWN_UNIT + ["/bin/sh", "-c", "sleep 2; qdbus6 org.kde.Shutdown /Shutdown org.kde.Shutdown.logout || qdbus org.kde.Shutdown /Shutdown org.kde.Shutdown.logout"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return {"ok": True, "out": f"The desktop restarts on {pick['label']} (a few seconds)."}
+    if a == "set-screen-mode":   # NVIDIA reference path: resolution + refresh for one screen (the plugin's Screen settings)
+        c, m = str((p or {}).get("connector", "")), str((p or {}).get("mode", ""))
+        pick = next((x for x in s.get("screens", []) if x["name"] == c and "modes" in x), None)
+        if not pick: return {"ok": False, "error": "screen modes are for the NVIDIA install on SteamOS / CachyOS" if not any("modes" in x for x in s.get("screens", [])) else f"{c} is not a connected screen"}
+        if m and m not in pick["modes"] + [pick["mode_saved"]]: return {"ok": False, "error": "this screen does not offer " + m}
+        rc, o, e = sh(["sudo", "-n", PRIV, "set-screen-mode", c] + ([m] if m else []), 10)
+        if rc != 0: return {"ok": False, "out": o or e}
+        what = m.replace("@", " at ") + " Hz" if m else "the automatic choice"
+        return {"ok": True, "out": f"{pick['label']}: {what}. Used the next time Game Mode or the desktop starts on this screen."}
     if a == "nvidia-set":   # NVIDIA settings (experimental): save; games started afterwards on the eGPU get them
         if s["vendor"] not in ("", "nvidia"): return {"ok": False, "error": "NVIDIA settings are for the NVIDIA install"}
         rc, o, e = sh([NVT, "set", json.dumps((p or {}).get("settings") or {})], 20)

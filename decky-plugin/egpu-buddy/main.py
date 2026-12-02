@@ -757,6 +757,17 @@ def _spawn_root_job(name, cmd):
     return unit
 
 
+VRAM_FLAG = "/etc/nv-egpu-buddy/vram-test-patch"; VRAM_PATCH = "190-nvidia-rm-dma-mapping-unlink-only-if-inserted.patch"
+def _vram_loaded():
+    """The loaded nvidia module is the installed file (its build ID is in it): the installed build is the one running."""
+    try:
+        n = open("/sys/module/nvidia/notes/.note.gnu.build-id", "rb").read()
+        nz, dz = int.from_bytes(n[0:4], "little"), int.from_bytes(n[4:8], "little"); bid = n[12 + ((nz + 3) & ~3):][:dz]
+        f = _sh(["modinfo", "-n", "nvidia"], 5)[1].strip()
+        data = subprocess.run(["zstd", "-dcq", f] if f.endswith(".zst") else ["xz", "-dcq", f] if f.endswith(".xz") else ["cat", f], capture_output=True, timeout=30).stdout
+        return len(bid) >= 16 and bid in data
+    except (OSError, subprocess.SubprocessError):
+        return False
 TRIAL = "/usr/local/sbin/egpu-driver-trial"; TRIAL_STATE = "/var/lib/nvegpu/driver-trial"; TRIAL_LOG = "/var/log/egpu-driver-trial.log"
 
 
@@ -2959,12 +2970,38 @@ class Plugin:
         rc, out, err = _sh(["/usr/local/sbin/nv-egpu-buddy-privileged", "touchpad", "on" if enabled else "off"], 20)
         return {"ok": rc == 0, "message": ("On: while the handheld screen is off and another screen is in use, the touchscreen works as a touchpad." if enabled else "Off: the touchscreen is a touchscreen again.") if rc == 0 else (out or err)}
 
+    async def get_vram_patch(self):
+        """Extras "Test patch for vram" (NVIDIA PR #1542, opt-in): chosen / built into the installed driver / in the loaded one."""
+        dd = _read("/etc/nv-egpu-buddy/driver-dir").strip()
+        d = dd if dd.startswith("/") else f"{SYSDIR}/packaging/{dd}"
+        pv = next((l.split("=", 1)[1] for l in _read(f"{d}/PKGBUILD").splitlines() if l.startswith("pkgver=")), "")
+        inst = _sh(["modinfo", "-F", "version", "nvidia"], 5)[1].strip()
+        built = dict(l.split(" ", 1) for l in _read("/usr/lib/nvidia-egpu/vram-test-patch").splitlines() if " " in l)
+        try: rb = json.loads(_read("/run/nvegpu/driver-rebuild.json") or "{}").get("state", "")
+        except ValueError: rb = ""
+        return {"available": _installed_vendor() == "nvidia" and not IS_BAZZITE and not _track() and os.path.exists(f"{d}/{VRAM_PATCH}"),
+                "on": os.path.exists(VRAM_FLAG), "built": built.get("vram-test-patch", ""), "active": built.get("vram-test-patch") == "applied" and _vram_loaded(),
+                "loaded": os.path.exists("/sys/module/nvidia"), "version_ok": bool(inst) and inst == pv, "installed": inst, "driver": pv, "rebuild": rb}
+
+    async def set_vram_patch(self, enabled: bool):
+        """Only the choice: the driver changes when it is rebuilt (rebuild_driver), and a loaded module never changes."""
+        if enabled: os.makedirs(os.path.dirname(VRAM_FLAG), exist_ok=True); open(VRAM_FLAG, "w").write("PR 1542 @ 4e49e2a\n")
+        else:
+            try: os.remove(VRAM_FLAG)
+            except FileNotFoundError: pass
+        return {"ok": True, "message": ("Chosen" if enabled else "Turned off") + ": rebuild the driver to apply it."}
+
     async def rebuild_driver(self):
         """NVIDIA CEC chosen on a driver built before the CEC patch: build the patched driver again (same version)."""
         if _installed_vendor() == "amd":
             return {"ok": False, "message": "Not on the AMD / Intel install."}
+        # the rebuild builds the driver folder's version: on an older build of it (the main driver moved on) that would change
+        # the version under the loaded module, so the update goes first (the driver switch: Safe Detach, build, attach)
+        v = await self.get_vram_patch()
+        if v["installed"] and v["driver"] and not v["version_ok"]:
+            return {"ok": False, "message": f"Update the driver to {v['driver']} first (Setup & updates > NVIDIA driver); this machine runs {v['installed']}."}
         rc, out = _sh(["/usr/local/sbin/nv-egpu-buddy-privileged", "rebuild-driver"], 20)[:2]
-        return {"ok": rc == 0, "message": "Rebuilding the patched NVIDIA driver with CEC (10-20 minutes, keep the charger in). It is used the next time the eGPU is plugged in, or after a restart." if rc == 0 else (out or "Could not start the rebuild.")}
+        return {"ok": rc == 0, "message": "Rebuilding the patched NVIDIA driver with your choices (10-20 minutes, keep the charger in). It is used the next time the eGPU is plugged in, or after a restart." if rc == 0 else (out or "Could not start the rebuild.")}
 
     async def tv_key(self, key: str):
         if key not in ("up", "down", "mute", "on", "off", "input"):
@@ -3414,6 +3451,11 @@ class Plugin:
         except ValueError: dl = {}
         bh = max(dl.get("history") or [{}], key=lambda h: [int(x) for x in re.findall(r"\d+", h.get("version") or "")])
         beta = bh.get("version", "") if dl.get("watch") and [int(x) for x in re.findall(r"\d+", bh.get("version") or "0")] > [int(x) for x in re.findall(r"\d+", main or "0")] else ""
+        inst = _sh(["modinfo", "-F", "version", "nvidia"], 5)[1].strip()
+        # on an older build of the main driver (620.70.06 when 620.73.04 became the main one): offered like a switch
+        upd = cur == "main" and bool(inst) and inst != main
+        # what "Return" puts back from the main driver: the build before an in-place update, else the fallback
+        back = (t.get("from") if t.get("olddir") == t.get("newdir") == "nvidia-open-egpu-620" and t.get("from") else fallback) if cur == "main" else old
         tail = ""
         try:
             with open(TRIAL_LOG) as f: tail = "".join(f.readlines()[-12:])
@@ -3425,13 +3467,13 @@ class Plugin:
                 "beta_ready": ready, "beta_now": beta_now,
                 "watch": bool(dl.get("watch")),
                 "to": t.get("target", "") or main, "from": t.get("from", "") or old,
-                "installed": _sh(["modinfo", "-F", "version", "nvidia"], 5)[1],
+                "installed": inst, "main_update": upd, "back": back,
                 "state": t.get("state", ""), "message": t.get("message", ""), "running": t["running"], "log": tail,
                 "started": int(t.get("started", "0") or 0), "progress": _trial_progress()[0], "step": _trial_progress()[1],
                 "acked": _settings().get("trial_ack", "") == t.get("started", ""),
                 # 0.7.300: 620 is the main driver; install.sh marks 610 / 615 machines and the switch is offered once, only in
                 # Game Mode on the eGPU's screen with no game running (NVIDIA install, not Bazzite: it builds its own)
-                "switch_offer": os.path.exists("/var/lib/nvegpu/driver-switch-620") and not IS_BAZZITE and not t["running"] and cur != "main"
+                "switch_offer": os.path.exists("/var/lib/nvegpu/driver-switch-620") and not IS_BAZZITE and not t["running"] and (cur != "main" or upd)
                     and _installed_vendor() == "nvidia" and os.path.exists(TRIAL) and _gamescope_running() and not _game_running()
                     and os.path.exists("/sys/module/nvidia") and _gamescope_env("OUTPUT_CONNECTOR").split(",")[0] not in ("", "*")
                     and not _gamescope_env("OUTPUT_CONNECTOR").startswith("eDP")}

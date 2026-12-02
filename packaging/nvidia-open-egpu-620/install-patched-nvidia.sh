@@ -60,8 +60,15 @@ PCONF=(); if command -v pacman-conf >/dev/null && ! pacman-conf LocalFileSigLeve
 [ ${#pin[@]} -eq 0 ] || echo "NVIDIA userspace $PV: ${pin[*]##*/} (installed together with the driver package below)"
 B=$UH/.cache/egpu-buddy/driver-build
 rm -rf "$B"; mkdir -p "$B"; cp "$HERE"/PKGBUILD "$HERE"/*.patch "$HERE"/nvidia-egpu-hotplug.* "$B"/; [ "$(id -u)" = 0 ] && chown -R "$U" "$B"
+# Extras "Test patch for vram" (opt-in): chosen = /etc/nv-egpu-buddy/vram-test-patch, or the copy the SteamOS build root
+# gets ($HERE/.vram-test-patch, install-steamos-sysext.sh). The PKGBUILD applies patch 190 only when this file is there.
+if [ -e /etc/nv-egpu-buddy/vram-test-patch ] || [ -e "$HERE/.vram-test-patch" ]; then touch "$B/.vram-test-patch"; [ "$(id -u)" = 0 ] && chown "$U" "$B/.vram-test-patch"; fi
 if [ "$(id -u)" = 0 ]; then runuser -u "$U" -- bash -c "cd '$B' && makepkg -f --noconfirm"; else (cd "$B" && makepkg -f --noconfirm); fi
-PKG=$(ls -t "$B"/nvidia-open-egpu-dkms-*.pkg.tar.* | head -1); cp -f "$PKG" "$PERSIST/pkgcache/" 2>/dev/null || true
+PKG=$(ls -t "$B"/nvidia-open-egpu-dkms-*.pkg.tar.* | head -1)
+# the same version built with the other "Test patch for vram" choice has the same file name: keep the one it replaces
+# (rollback: pacman -U "$PERSIST/pkgcache/previous/<file>")
+c="$PERSIST/pkgcache/$(basename "$PKG")"; [ -s "$c" ] && ! cmp -s "$c" "$PKG" && { mkdir -p "$PERSIST/pkgcache/previous"; mv -f "$c" "$PERSIST/pkgcache/previous/"; }
+cp -f "$PKG" "$PERSIST/pkgcache/" 2>/dev/null || true
 # --ask 4 answers "yes" to removing the conflicting stock nvidia-open / nvidia-open-dkms package
 # ONE transaction: the installed 610 driver package depends on nvidia-utils=610, so changing the version needs both at once
 $R pacman "${PCONF[@]}" -U --noconfirm --ask 4 "${pin[@]}" "$PKG"

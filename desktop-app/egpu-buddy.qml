@@ -144,6 +144,9 @@ ApplicationWindow {
         call("GET", "/api/status", null, function(r) {
             if (!r) { msg = "The EGPU Buddy backend is not answering (it starts with the app; reopen EGPU Buddy)."; msgErr = true; return }
             s = r
+            // per-screen resolution lists (NVIDIA reference path): re-set only when they change, a new model closes an open list
+            var sm = (r.screens || []).filter(function(x) { return x.modes !== undefined }).map(function(x) { return { name: x.name, label: x.label, modes: x.modes, saved: x.mode_saved || "" } })
+            if (JSON.stringify(sm) !== JSON.stringify(scrModes)) scrModes = sm
             if (showSeq >= 0 && (r.show_seq || 0) !== showSeq) { win.show(); win.raise(); win.requestActivate() }
             showSeq = r.show_seq || 0
             // the applied limit (the helper keeps it; NVIDIA cannot read it back), else no limit: the slider at the top
@@ -295,6 +298,30 @@ ApplicationWindow {
         ColumnLayout { id: col; x: parent.pad; y: parent.pad; width: parent.width - 2 * parent.pad; spacing: win.nl ? 10 : 12 }
     }
     component Head: Label { font.pixelSize: 16; font.bold: true }
+    // the plugin's "Resolution and refresh rate" (Setup > Game screen > Settings) for one screen; saved per screen, used the
+    // next time Game Mode or the desktop starts on it. Empty list (other setups, NV GPU Buddy, AMD / Intel): not shown
+    component ScreenModeRow: ColumnLayout {
+        id: smr
+        Layout.fillWidth: true; spacing: 4
+        visible: win.scrModes.length > 0 && !win.nvb && !win.s.screens_game_only
+        readonly property var cur: win.scrModes.filter(function(x) { return x.name === win.modeConn })[0]
+                                   || win.scrModes.filter(function(x) { return x.name === win.s.screen_pick })[0] || win.scrModes[0] || ({})
+        readonly property int curIdx: Math.max(0, win.scrModes.map(function(x) { return x.name }).indexOf(cur.name || ""))   // by name: a var list hands out copies
+        readonly property var opts: [""].concat(cur.saved && (cur.modes || []).indexOf(cur.saved) < 0 ? [cur.saved] : []).concat(cur.modes || [])
+        Flow { Layout.fillWidth: true; spacing: 8
+            Label { text: "Resolution and refresh rate"; height: scrBox.height; verticalAlignment: Text.AlignVCenter }
+            ComboBox { id: scrBox; width: 220; model: win.scrModes.map(function(x) { return x.label }); currentIndex: smr.curIdx
+                       onModelChanged: Qt.callLater(function() { scrBox.currentIndex = Qt.binding(function() { return smr.curIdx }) })   // a new model resets the index to 0
+                       onActivated: function(i) { win.modeConn = win.scrModes[i].name; currentIndex = Qt.binding(function() { return smr.curIdx }) } }
+            ComboBox { id: modeBox; width: 220; model: smr.opts.map(function(m) { return m ? m.replace("@", " @ ") + " Hz" : "Automatic" })
+                       currentIndex: Math.max(0, smr.opts.indexOf(smr.cur.saved || ""))
+                       onModelChanged: Qt.callLater(function() { modeBox.currentIndex = Qt.binding(function() { return Math.max(0, smr.opts.indexOf(smr.cur.saved || "")) }) })
+                       onActivated: function(i) {
+                           if (smr.opts[i] !== (smr.cur.saved || "")) win.act("set-screen-mode", { connector: smr.cur.name, mode: smr.opts[i] })
+                           currentIndex = Qt.binding(function() { return Math.max(0, smr.opts.indexOf(smr.cur.saved || "")) }) } } }
+        Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 11; color: win.subCol
+                text: "Used the next time Game Mode or the desktop starts on this screen. Automatic: the best mode the screen offers." }
+    }
     // a live reading as a ring + number
     component Ring: Rectangle {
         property real frac: 0; property color col: palette.highlight; property string big; property string sub
@@ -349,6 +376,9 @@ ApplicationWindow {
         if (/xreal|nreal/i.test(l)) return shop + "0832/4671/1067/files/R-6V-N-Gina-04.png?width=600"
         return win.api + "/xr-front.webp"
     }
+    // Resolution and refresh rate per screen (the plugin's Screen settings): [{name, label, modes, saved}] from /api/status
+    property var scrModes: []
+    property string modeConn: ""   // the screen shown in the resolution row (none chosen: the picked screen)
     function portName(p) { return p === "DP" ? "DisplayPort" : p === "HDMI" ? "HDMI" : p === "eDP" ? "Built-in" : (p || "") }
     function pickScreen(sc) {
         if (s.screens_game_only) { act("set-screen", { connector: sc.name }); return }   // ROG Ally / XG Mobile: Game Mode's screen only
@@ -589,6 +619,8 @@ ApplicationWindow {
                     Card { id: cGame; show: !!win.ex.tv
                         Head { text: "Game Mode" }
                         Switch { Layout.fillWidth: true; text: "Best resolution and refresh rate on every screen"; checked: !!win.ex.game_res; onToggled: win.setEx("game_res_native", checked) }
+                        Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 11; color: win.subCol   // the plugin's description (index.tsx, Setup > Games)
+                                text: "On by default. Steam runs big external screens (XR glasses in ultrawide, 1440p, 4K) at 1920x1080 and starts games there with black bars. With this on, Game Mode uses each screen's highest resolution and refresh rate, follows the glasses into and out of ultrawide, and games start at the screen's size. Games you set yourself are left alone; switching this off leaves Steam's settings as they are." }
                         Button { text: "Wake screens"; onClicked: win.act("wake-screens") } }
                     Card { id: cUpd
                         Head { text: "Updates" }
@@ -764,6 +796,7 @@ ApplicationWindow {
             }
             Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; opacity: 0.6; font.pixelSize: 11; visible: !win.nl && !win.nvb && !win.s.screens_game_only && (win.s.screens || []).length > 0
                 text: "The desktop and Game Mode both start on the screen picked here (or in the plugin). On the handheld's screen the games still render on the eGPU." }
+            ScreenModeRow { visible: !win.nl && win.scrModes.length > 0 && !win.nvb && !win.s.screens_game_only }
             Card { visible: (win.tvr.routes || []).length > 0   // TV controls (opt-in TV extras): a paired LG TV or the eGPU's CEC
                 RowLayout { Layout.fillWidth: true; spacing: 8
                     Head { text: "TV controls"; Layout.fillWidth: true }
@@ -871,7 +904,8 @@ ApplicationWindow {
                                     Item { Layout.fillHeight: true } } } } }
                     Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 11; color: win.subCol
                             text: win.s.screens_game_only ? "Game Mode starts on the picked screen. The desktop keeps its screens as they are."
-                                : "Only the picked screen shows an image. Game Mode starts on it too. On the handheld's screen the games still render on the eGPU." } }
+                                : "Only the picked screen shows an image. Game Mode starts on it too. On the handheld's screen the games still render on the eGPU." }
+                    ScreenModeRow {} }
                 Card { Layout.alignment: Qt.AlignTop; Layout.preferredWidth: 10
                     Head { text: "Unplugging" }
                     Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.subCol; text: "Safe Detach moves everything to the handheld and switches the card off. Unplug when it says so." }

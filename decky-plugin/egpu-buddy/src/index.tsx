@@ -203,7 +203,7 @@ async function updateInPlace(version: string): Promise<Result> {
   return { ok: true, message: `Confirm in Decky's prompt: the plugin updates in place to ${version}, then its system files install (no restart).` };
 }
 const popNotice = callable<[], string>("pop_notice");
-type Trial = { available: boolean; main: string; fallback: string; beta: string; beta_class: string; beta_summary: string; watch: boolean; old: string; current: "old" | "fallback" | "main" | "beta"; beta_ready?: string; beta_now?: string; to: string; from: string; installed: string; state: string; message: string; running: boolean; log: string; started: number; progress: number; step: string; acked: boolean; switch_offer?: boolean };
+type Trial = { available: boolean; main: string; fallback: string; beta: string; beta_class: string; beta_summary: string; watch: boolean; old: string; current: "old" | "fallback" | "main" | "beta"; main_update?: boolean; back?: string; beta_ready?: string; beta_now?: string; to: string; from: string; installed: string; state: string; message: string; running: boolean; log: string; started: number; progress: number; step: string; acked: boolean; switch_offer?: boolean };
 const getTrial = callable<[], Trial>("get_driver_trial");
 const startTrial = callable<[], Result>("start_driver_trial");
 const startBeta = callable<[], Result>("start_beta_driver");
@@ -236,6 +236,9 @@ const setTvControl = callable<[boolean], Result>("set_tv_control");
 // TV controls (volume / mute) and "Turn the TV off at Safe Detach" (opt-in): the eGPU's CEC adapter via SteamOS's cecd, or a paired LG TV
 type TvRemote = { routes: string[]; cec_remote: boolean; off_at_detach: boolean; no_wake_tv?: boolean; no_tv_sleep?: boolean; off_at_poweroff?: boolean; stream_no_wake?: boolean; cec_hint?: string; cec_here: boolean; nv_cec?: { nvidia: boolean; supported: boolean; on: boolean; loaded: boolean; rebuild: string } };
 const getTvRemote = callable<[], TvRemote>("get_tv_remote");
+type VramPatch = { available: boolean; on: boolean; built: string; active: boolean; loaded: boolean; version_ok: boolean; installed: string; driver: string; rebuild: string };
+const getVramPatch = callable<[], VramPatch>("get_vram_patch");
+const setVramPatch = callable<[boolean], Result>("set_vram_patch");
 const setTvOption = callable<[string, boolean], Result>("set_tv_option");
 const tvKey = callable<[string], Result>("tv_key");
 const rebuildDriver = callable<[], Result>("rebuild_driver");
@@ -494,7 +497,7 @@ const maybeShowTrial = async () => {
   if (t.switch_offer && !switchAsked) {
     switchAsked = true; trialOpen = true;
     showModal(<ConfirmModal strTitle={`Switch to NVIDIA driver ${t.main}?`}
-      strDescription={`Driver ${t.main} is now EGPU Buddy's main driver: most testers run it without problems. The eGPU is safely detached, the driver is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed), then the eGPU is attached with it and checked. If it does not come up, your current driver ${t.current === "fallback" ? t.fallback : t.old} is put back and attached again by itself, also after a reset or hang. Keep the charger and the eGPU connected. Later: asked again next time; you can also switch any time in Setup & updates.`}
+      strDescription={`Driver ${t.main} is now EGPU Buddy's main driver: most testers run it without problems. The eGPU is safely detached, the driver is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed), then the eGPU is attached with it and checked. If it does not come up, your current driver ${t.main_update ? t.installed : t.current === "fallback" ? t.fallback : t.old} is put back and attached again by itself, also after a reset or hang. Keep the charger and the eGPU connected. Later: asked again next time; you can also switch any time in Setup & updates.`}
       strOKButtonText="Switch now" strCancelButtonText="Later"
       onOK={async () => { trialOpen = false; const r = await startTrial(); toaster.toast({ title: appName(), body: r.message, duration: 10000 }); }}
       onCancel={() => { trialOpen = false; }} />);
@@ -579,6 +582,7 @@ function Content() {
   const [up, setUp] = useState<Upd | null>(null);
   const [tv, setTv] = useState<{ enabled: boolean; paired: string[] } | null>(null);
   const [trm, setTrm] = useState<TvRemote | null>(null);
+  const [vram, setVram] = useState<VramPatch | null>(null);
   const [cecAdv, setCecAdv] = useState(false);
   const [lab, setLab] = useState<NvLab | null>(null);   // NVIDIA settings > Advanced Tinkering, loaded when opened
   const [drv, setDrv] = useState<DrvLab | null>(null);   // Driver Lab: versions + last check, loaded when opened
@@ -604,6 +608,7 @@ function Content() {
   useEffect(() => { if (visible && tab === "shaders") getShaders().then(setShaders).catch(() => setShaders(null)); }, [visible, tab]);
   const [awake, setAwake] = useState<{ enabled: boolean; active: boolean; egpu: boolean; prev: number[] } | null>(null);
   useEffect(() => { if (visible && tab === "setup") getKeepAwake().then(setAwake).catch(() => setAwake(null)); }, [visible, tab]);
+  useEffect(() => { if (visible && tab === "setup") getVramPatch().then(setVram).catch(() => setVram(null)); }, [visible, tab]);
   const [tr, setTr] = useState<Trial | null>(null);
   const staleChecked = useRef(false);
   const [s, setS] = useState<Status | null>(null);
@@ -1144,17 +1149,17 @@ function Content() {
                 strOKButtonText="Try it" bDestructiveWarning onOK={() => run(startBeta)} />)}>Try beta driver {tr.beta_ready}</ButtonItem></PanelSectionRow>
           )}
           {tr.message && <PanelSectionRow><div style={{ fontSize: "12px", color: tr.state === "failed" ? "#ff6b6b" : tr.state === "kept" ? "#4caf50" : "#f0b429" }}>{tr.message}</div></PanelSectionRow>}
-          {tr.current !== "main" && (
+          {(tr.current !== "main" || tr.main_update) && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || !!su?.busy || gameUp || !s?.game_mode}
               onClick={() => showModal(<ConfirmModal strTitle={`Switch to driver ${tr.main}`}
-                strDescription={`The eGPU is safely detached, the NVIDIA driver ${tr.main} is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now (${tr.current === "fallback" ? tr.fallback : tr.old}) is put back and attached again by itself. If the machine resets or hangs during the switch, it is put back at the next boot, before the eGPU is used. Keep the charger and the eGPU connected. Everything is logged to /var/log/egpu-driver-trial.log.`}
+                strDescription={`The eGPU is safely detached, the NVIDIA driver ${tr.main} is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now (${tr.main_update ? tr.installed : tr.current === "fallback" ? tr.fallback : tr.old}) is put back and attached again by itself. If the machine resets or hangs during the switch, it is put back at the next boot, before the eGPU is used. Keep the charger and the eGPU connected. Everything is logged to /var/log/egpu-driver-trial.log.`}
                 strOKButtonText="Switch now" bDestructiveWarning onOK={() => run(startTrial)} />)}>Switch to driver {tr.main}</ButtonItem></PanelSectionRow>
           )}
           {tr.current !== "old" && tr.current !== "beta" && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || gameUp || !s?.game_mode}
-              onClick={() => { const back = tr.current === "main" ? tr.fallback : tr.old;
+              onClick={() => { const back = tr.back || (tr.current === "main" ? tr.fallback : tr.old);
                 showModal(<ConfirmModal strTitle={`Return to ${back}`} strDescription={`The eGPU is safely detached, the driver ${back} is put back (offline, a few minutes) and the eGPU is attached again.`}
-                  strOKButtonText="Return" onOK={() => run(revertTrial)} />); }}>{tr.current === "main" ? `Return to the fallback driver ${tr.fallback}` : `Return to the previous driver ${tr.old}`}</ButtonItem></PanelSectionRow>
+                  strOKButtonText="Return" onOK={() => run(revertTrial)} />); }}>{tr.current === "main" ? (tr.back && tr.back !== tr.fallback ? `Return to the previous driver ${tr.back}` : `Return to the fallback driver ${tr.fallback}`) : `Return to the previous driver ${tr.old}`}</ButtonItem></PanelSectionRow>
           )}
           {tr.log && <PanelSectionRow><ButtonItem layout="below" onClick={() => setLogOpen(logOpen === "trial" ? "" : "trial")}>{logOpen === "trial" ? "Hide driver log" : "Show driver log"}</ButtonItem></PanelSectionRow>}
           {tr.log && logOpen === "trial" && <PanelSectionRow><div style={{ fontSize: "10px", whiteSpace: "pre-wrap", opacity: 0.8 }}>{tr.log}</div></PanelSectionRow>}
@@ -1472,6 +1477,25 @@ function Content() {
                 onOK={() => run(async () => { const x = await rebuildDriver(); setTrm(await getTvRemote()); return x; })} />);
             }
             return r; })} /></PanelSectionRow>}
+          {vram?.available && (() => {
+            // chosen vs built vs running: the choice changes nothing until the driver is rebuilt, and a loaded module never changes
+            const want = vram.on, built = vram.built === "applied", rb = vram.rebuild;
+            const st = rb === "running" ? "Driver rebuild running…"
+              : rb === "failed" ? "The driver rebuild failed: see /var/log/egpu-driver-rebuild.log."
+              : vram.built.startsWith("skipped") ? `Not applied: ${vram.built.replace(/^skipped: /, "")}.`
+              : want && built ? (vram.active ? "Active now." : "Built into the installed driver: used the next time the eGPU is plugged in, or after a restart.")
+              : want ? "Pending: rebuild the driver to apply it."
+              : built ? (vram.active ? "Turned off, still in the running driver: rebuild the driver to remove it." : "Turned off: rebuild the driver to remove it.")
+              : "";
+            return <>
+              <PanelSectionRow><ToggleField label="Test patch for vram" checked={want} disabled={busy || rb === "running"}
+                description={`Off by default. Experimental memory-mapping stability fix for the NVIDIA driver (NVIDIA's open pull request #1542, not merged by NVIDIA yet): when the driver fails to add a memory mapping, it no longer damages its own table, which can freeze the screen or crash when a game exits. Meant for testing VRAM tools such as xmem; it is not a performance boost and does not change how memory is used. Needs a driver rebuild (10-20 minutes).${st ? " " + st : ""}`}
+                onChange={(v) => run(async () => { const r = await setVramPatch(v); setVram(await getVramPatch()); return r; })} /></PanelSectionRow>
+              {want !== built && rb !== "running" && !vram.built.startsWith("skipped") && <PanelSectionRow><ButtonItem layout="below" disabled={busy || !vram.version_ok}
+                onClick={() => showModal(<ConfirmModal strTitle="Rebuild the NVIDIA driver?" strDescription={`The NVIDIA driver ${vram.driver} is built again on this device ${want ? "with" : "without"} the test patch for vram (10-20 minutes, keep the charger in; games keep running on the current driver). The new driver is used the next time the eGPU is plugged in, or after a restart.`}
+                  strOKButtonText="Rebuild now" strCancelButtonText="Later" onOK={() => run(async () => { const x = await rebuildDriver(); setVram(await getVramPatch()); return x; })} />)}>
+                {vram.version_ok ? "Rebuild the NVIDIA driver" : `Update the driver to ${vram.driver} first`}</ButtonItem></PanelSectionRow>}
+            </>; })()}
         </PanelSection>
       )}
       {tab === "tv" && (

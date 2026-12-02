@@ -36,7 +36,7 @@ index 21bf082..04afe0b 100644
      status->rmStatus = gpumgrStateInitGpu(pGpu);
      if (status->rmStatus != NV_OK)
 diff --git a/src/nvidia/interface/nvrm_registry.h b/src/nvidia/interface/nvrm_registry.h
-index a8ac330..0b93135 100644
+index bb8eb0d..1a9dd63 100644
 --- a/src/nvidia/interface/nvrm_registry.h
 +++ b/src/nvidia/interface/nvrm_registry.h
 @@ -1072,6 +1072,17 @@

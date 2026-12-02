@@ -31,7 +31,11 @@ PAY=/home/deck/.local/share/steamos-egpu-buddy/packaging
 CUR=$(cat "$SEL" 2>/dev/null); CUR=${CUR:-nvidia-open-egpu}   # the driver this machine is on (absent = 610)
 pick(){ # <old dir> <new dir>: the driver to go back to, and the one to try (an absolute path: a Driver Lab recipe)
   OLDN=$1; NEWN=$2; OLD=$PAY/$1; NEW=$PAY/$2; case "$1" in /*) OLD=$1 ;; esac; case "$2" in /*) NEW=$2 ;; esac
-  TPV=$(sed -n 's/^pkgver=//p' "$NEW/PKGBUILD" 2>/dev/null); OPV=$(sed -n 's/^pkgver=//p' "$OLD/PKGBUILD" 2>/dev/null); }
+  TPV=$(sed -n 's/^pkgver=//p' "$NEW/PKGBUILD" 2>/dev/null); OPV=$(sed -n 's/^pkgver=//p' "$OLD/PKGBUILD" 2>/dev/null)
+  # the main driver updated in its own folder (620.70.06 -> 620.73.04): the version before is the one recorded ("start" sets it)
+  [ "$1" = "$2" ] && OPV=$(get from); return 0; }
+# SteamOS: the folder's image (one per driver folder); an in-place update of the main driver keeps the one before as .prev
+sx_img(){ local b; b=$(sed -n 's/^BASE=\${EGPU_SYSEXT_BASE:-\([^}]*\)}.*/\1/p' "$1/install-steamos-sysext.sh" 2>/dev/null); [ -n "$b" ] && echo "$b/sysext/egpu-nvidia"; }
 PERSIST=/home/deck/.local/share/steamos-egpu-buddy; U=$(stat -c %U "$PERSIST" 2>/dev/null || echo deck)
 DETACH=/usr/local/sbin/egpu-gamemode-detach; REATTACH=/usr/local/sbin/egpu-reattach
 PKGS="nvidia-utils lib32-nvidia-utils nvidia-open-egpu-dkms"
@@ -105,7 +109,12 @@ install_new(){
   else EGPU_TARGET_USER=$U bash "$NEW/install-patched-nvidia.sh" >>"$LOG" 2>&1; fi; }
 
 restore_old(){   # put the driver before back ($OLD); offline on both systems
-  if steamos; then
+  if steamos && [ "$OLDN" = "$NEWN" ]; then   # same folder: the image saved before the update goes back (offline)
+    local sx; sx=$(sx_img "$OLD"); [ -n "$sx" ] && [ -s "$sx.raw.prev" ] && [ -s "$sx.manifest.prev" ] || { log "no saved image of $OPV"; return 1; }
+    rm -f /etc/extensions/egpu-nvidia /etc/extensions/egpu-nvidia.raw "$sx.raw.new" "$sx.manifest.new"; systemd-sysext refresh >/dev/null 2>&1 || true
+    cp -f "$sx.raw.prev" "$sx.raw" && cp -f "$sx.manifest.prev" "$sx.manifest" || return 1
+    bash "$OLD/install-steamos-sysext.sh" --activate >>"$LOG" 2>&1 || return 1
+  elif steamos; then
     bash "$NEW/install-steamos-sysext.sh" --remove >>"$LOG" 2>&1 || true   # first: it unlinks the extension name
     bash "$OLD/install-steamos-sysext.sh" --activate >>"$LOG" 2>&1 || return 1
   else
@@ -147,8 +156,9 @@ case "${1:-status}" in
     bd=$BETA/$(basename "$src"); [ "$CUR" = "$bd" ] && { echo "already on the beta driver"; exit 0; }
     mkdir -p "$BETA"; rm -rf "$bd.new"; cp -a "$src" "$bd.new"; chown -R root:root "$bd.new"; rm -rf "$bd"; mv "$bd.new" "$bd"
     pick "$CUR" "$bd" ;;
-  start) [ "$CUR" = nvidia-open-egpu-620 ] && { echo "already on the main driver 620"; exit 0; }
-    pick "$CUR" nvidia-open-egpu-620 ;;
+  start) MV=$(sed -n 's/^pkgver=//p' "$PAY/nvidia-open-egpu-620/PKGBUILD" 2>/dev/null)
+    [ "$CUR" = nvidia-open-egpu-620 ] && [ "$(modver)" = "$MV" ] && { echo "already on the main driver $MV"; exit 0; }
+    pick "$CUR" nvidia-open-egpu-620; [ "$OLDN" = "$NEWN" ] && OPV=$(modver) ;;   # on an older 620 build: the main driver's update
   revert) case "$CUR" in   # back to the driver the switch to 620 came from (its package files are the ones recorded), else 615
            nvidia-open-egpu-620) o=$(get olddir); [ "$(get newdir)" = nvidia-open-egpu-620 ] && [ -n "$o" ] || o=nvidia-open-egpu-615; pick "$o" nvidia-open-egpu-620 ;;
            /*) o=$(get olddir); [ "$(get newdir)" = "$CUR" ] && [ -n "$o" ] || o=nvidia-open-egpu-620; pick "$o" "$CUR" ;;   # beta -> the one before
@@ -194,6 +204,8 @@ case "${1:-status}" in
     log "==== driver trial: $OPV -> $TPV ($(steamos && echo SteamOS || echo pacman)) ===="
     steamos || remember_prev || { put failed "Nothing was changed: the previous driver's package files are not in the package cache, so a revert could not be guaranteed."; exit 4; }
     steamos && { bash "$OLD/install-steamos-sysext.sh" --status >/dev/null 2>&1 || { put failed "Nothing was changed: the previous driver's image is not in place."; exit 4; }; }
+    if steamos && [ "$OLDN" = "$NEWN" ]; then sx=$(sx_img "$OLD")   # the way back for an in-place update: a copy of today's image
+      { [ -n "$sx" ] && cp -f "$sx.raw" "$sx.raw.prev" && cp -f "$sx.manifest" "$sx.manifest.prev"; } || { put failed "Nothing was changed: the current driver image could not be saved for the way back."; exit 4; }; fi
     # another EGPU Buddy build (gamescope after a SteamOS update, the update pre-build) holds the shared build root: wait
     # for it here, with the eGPU still attached, instead of failing after the Safe Detach (report P2LCBQ)
     if ! flock -n /run/egpu-buddy-build.lock true; then

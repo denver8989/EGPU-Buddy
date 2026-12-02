@@ -1,3 +1,22 @@
+# nvidia-open-egpu for 620.73.04 (EGPU Buddy's main driver)
+
+**2026-12-02:** the main driver moved from 620.70.06 to 620.73.04: the Driver Lab's port (grade A: every patch applies
+exactly, nothing new in the lifecycle code; ran on the owner's Legion Go 2 + RTX 5060 Ti 2026-11-21 to 11-22). Machines on
+620.70.06 are offered the update once in Game Mode (driver switch: Safe Detach, build, attach, check, the build before back
+by itself on failure; SteamOS keeps the image before as `sysext/egpu-nvidia.raw.prev` for that). Notes below are from the
+620.70.06 port and still describe the patches.
+
+**Optional patch 190 (Extras "Test patch for vram", off by default):** NVIDIA's open pull request #1542 at commit
+4e49e2a954817b8a76e1a9cc866f260ea0f93351, byte for byte (`190-nvidia-rm-dma-mapping-unlink-only-if-inserted.patch`,
+sha256 8867b63f...6109). Resource manager (`src/nvidia/src/kernel/rmapi/mapping_list.c`, `intermapRegisterDmaMapping`):
+on a failed DMA-mapping insert, the DevMemoryTable node is unlinked only when this call inserted it. Applied only when
+`/etc/nv-egpu-buddy/vram-test-patch` exists (copied into the SteamOS build root as `.vram-test-patch`), with `-F0`, after
+a dry run; already in the source = not applied again; any other layout = not applied, the build goes on without it. 620
+only: 615.78.08 keeps the VirtualMemory in DevMemoryTable from construction to destruction (`mem.c`), so the bug is not
+there. The result is in the package as `/usr/lib/nvidia-egpu/vram-test-patch` (patch and source hashes, nv-kernel.o hash).
+Rollback: turn the option off and rebuild; CachyOS / Arch also keep the replaced package in
+`~/.local/share/steamos-egpu-buddy/pkgcache/previous/` (`pacman -U` it, then replug the eGPU).
+
 # nvidia-open-egpu for 620.70.06 (BETA, untested on hardware)
 
 The nine patches of `../nvidia-open-egpu-615/` (615.78.08, EGPU Buddy's main driver since 0.7.220) ported to the open

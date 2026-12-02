@@ -140,6 +140,7 @@ fi
 if ! ls "$BR/usr/lib/modules/$K"/kernel/drivers/video/nvidia.ko* >/dev/null 2>&1 || ! ls "$BR"/usr/lib/libnvidia-ml.so.$PV >/dev/null 2>&1; then
   say "building the patched NVIDIA $PV modules for $K (several minutes)"
   rm -rf "$BR/opt/pkg"; mkdir -p "$BR/opt/pkg" "$BR/usr/local/bin"; cp -a "$HERE"/. "$BR/opt/pkg/"
+  [ -e /etc/nv-egpu-buddy/vram-test-patch ] && touch "$BR/opt/pkg/.vram-test-patch"   # Extras "Test patch for vram" (opt-in)
   # the build root has the kernel's HEADERS only; the DKMS package hook builds solely for kernels that also have a
   # modules tree ("Missing <kernel> kernel modules tree"), so give it one to install into
   mkdir -p "$BR/usr/lib/modules/$K/kernel"
