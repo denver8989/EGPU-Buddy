@@ -1,3 +1,11 @@
+0.7.314 — NVIDIA main driver 620.73.04, beta 620.85.02; new "Test patch for vram"; resolution per screen in the desktop app.
+
+- New main driver: NVIDIA 620.73.04 with the eGPU patches. Machines on 620.70.06, 615 or 610 are offered the switch once in Game Mode; if it does not come up, the driver before comes back by itself. (NVIDIA installs on SteamOS / CachyOS / Arch; Bazzite unchanged.)
+- Beta driver: 620.85.02, offered by the Driver Lab's daily check ("Try beta driver").
+- New, off by default: Extras > "Test patch for vram". An experimental NVIDIA driver fix for memory-mapping freezes and crashes when a game exits (NVIDIA pull request #1542, not merged by NVIDIA yet). Not a performance boost. Needs a driver rebuild, shown in the option. (620 drivers; not on Bazzite.)
+- New: the desktop app sets each screen's resolution and refresh rate, like the plugin. (NVIDIA reference path only; Bazzite, ROG Ally / XG Mobile and AMD unchanged.)
+- New and untested on hardware: please send a support report if something looks wrong.
+
 0.7.313 — Quick Access tab: own icon, and an option to show it only with an eGPU. Shader keeping improved.
 
 - Changed: the Quick Access tab has its own GPU card icon (it was the same plug as Decky's).
