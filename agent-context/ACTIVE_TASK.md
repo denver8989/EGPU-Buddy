@@ -1,3 +1,10 @@
+## 2026-12-02 — 0.7.315 RELEASED (follow-up to 0.7.314) | waiting-tester | unclaimed
+- The owner meant "610/615 don't need to be held" = no 615/610 return options in the app any more. The Return button now shows only for an earlier 620 build an in-place update replaced, and revert_driver_trial refuses anything else. 610/615 machines are still offered the switch to main; the trial's own automatic return on failure is unchanged.
+- The beta did not show: the lab watch had run before NVIDIA tagged 620.85.02, and the timer was 12 h away. The plugin now starts the watch once per EGPU Buddy version, at load.
+  - On the owner's LG2 the lab was started by hand: 620.85.02 grade A, built, recipe in place (including the 190 file); "Try beta driver 620.85.02" is offered.
+- The owner's update ran install.sh with the driver component (setup unit) and rebuilt 620.73.04 in place on CachyOS: NVML "Driver/library version mismatch" until restart/replug.
+  - SteamOS: install.sh now passes EGPU_DEFER_SWAP=1, so an image built while the driver is loaded is swapped in at the next boot.
+
 ## 2026-12-02 — EGPU-DRV62073 + EGPU-VRAMPATCH + EGPU-DESKRES | waiting-tester | RELEASED as 0.7.314 2026-12-02 (owner: "release it"); untested on hardware
 - Main driver 620.70.06 -> 620.73.04 (Driver Lab recipe, grade A; ran on the owner's LG2 2026-11-21..22). The owner chose to move 620.70.06 machines too: install.sh marks them once (driver-update-<ver>-offered) and the plugin's switch offer runs egpu-driver-trial start.
   - The trial now handles an in-place update: OPV comes from modver / the recorded "from".
