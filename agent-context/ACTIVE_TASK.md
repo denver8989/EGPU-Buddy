@@ -1,4 +1,4 @@
-## 2026-12-02 — EGPU-DRV62073 + EGPU-VRAMPATCH + EGPU-DESKRES | waiting-owner-review | on branch review/driver-620.73-vram-desktop-res (NOT on master, NOT released; owner: "do not deploy, reboot, publish or release")
+## 2026-12-02 — EGPU-DRV62073 + EGPU-VRAMPATCH + EGPU-DESKRES | waiting-tester | RELEASED as 0.7.314 2026-12-02 (owner: "release it"); untested on hardware
 - Main driver 620.70.06 -> 620.73.04 (Driver Lab recipe, grade A; ran on the owner's LG2 2026-11-21..22). The owner chose to move 620.70.06 machines too: install.sh marks them once (driver-update-<ver>-offered) and the plugin's switch offer runs egpu-driver-trial start.
   - The trial now handles an in-place update: OPV comes from modver / the recorded "from".
   - SteamOS keeps the old image as egpu-nvidia.raw.prev, which is the automatic way back.
