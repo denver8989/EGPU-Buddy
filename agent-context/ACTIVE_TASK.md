@@ -1,3 +1,10 @@
+## 2026-12-03 — EGPU-QAMTABDUP: Quick Access sidebar fills with copies of Decky's and EGPU Buddy's tab icons | active | Claude remote session_01VL2HtjLTr9tZCDReBmPqeS | opt-in QAM tab only (every NVIDIA install with "EGPU Buddy tab in Quick Access" on)
+- Czeladnik (Discord, photo, 0.7.315): sidebar shows plug + GPU-card icons repeated ~6 times. Cause (Decky frontend/src/hooks/tabs.tsx, main): TabsHook.render() appends ALL its tabs to Steam's tab array whenever the number of decky tabs there differs from its list, without removing the old ones; Steam keeps that array between renders, so every add/remove after the first render (our toggle, the eGPU-only 5 s show/hide, plugin reload: onDismount removeById + add) stacks another copy of every Decky tab (Decky's own = plug icon, ours = BsGpuCard).
+- Fix plan: when our tab is in use, wrap the hook instance's render once (flag on the instance) to splice out stale decky entries before Decky re-adds them when the counts differ. Files owned: decky-plugin/egpu-buddy/src/index.tsx (qamTab), RELEASE-NOTES.md, VERSION.
+
+## 2026-12-03 — EGPU-BZ45: 1khanfusion, Bazzite 45 auto-update broke the setup (report mb7b6mb) | active (reading) | Claude remote session_01VL2HtjLTr9tZCDReBmPqeS | Bazzite
+- Report: plugin 0.7.315, system 0.7.243, Bazzite 45 (F45.20261112), kernel 7.3.3-ogc1.1, NVIDIA 615.78.08; earlier boot with the patched driver did NOT reach the login screen. Reading.
+
 ## 2026-12-02 — 0.7.315 RELEASED (follow-up to 0.7.314) | waiting-tester | unclaimed
 - The owner meant "610/615 don't need to be held" = no 615/610 return options in the app any more. The Return button now shows only for an earlier 620 build an in-place update replaced, and revert_driver_trial refuses anything else. 610/615 machines are still offered the switch to main; the trial's own automatic return on failure is unchanged.
 - The beta did not show: the lab watch had run before NVIDIA tagged 620.85.02, and the timer was 12 h away. The plugin now starts the watch once per EGPU Buddy version, at load.
