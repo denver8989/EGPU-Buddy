@@ -550,14 +550,36 @@ function QamPanel() {
   return (<><div className={staticClasses.Title} style={{ position: "sticky", top: 0, paddingRight: 16 }}>{appName()}</div>
     <Focusable style={{ paddingTop: 16 }}><Content /></Focusable></>);
 }
+// Decky's tabs hook appends its whole tab list to Steam's tab array whenever the number of Decky tabs there differs from
+// its list, without taking the old ones out, and Steam keeps that array between redraws: every show / hide of our tab
+// (the toggle, "only while an eGPU is attached", a plugin update) stacked another copy of Decky's tab and ours in the
+// sidebar (Czeladnik, 0.7.315: a column of plug and GPU icons). Wrapped once per hook instance, only where our tab is used:
+// when the counts differ, the old Decky entries are taken out first, so Decky adds one set.
+const fixTabsRender = (h: any) => {
+  if (!h || h.__egpuDedup || typeof h.render !== "function") return;
+  const orig = h.render;
+  h.render = function (existing: any[], visible: boolean) {
+    try {
+      if (Array.isArray(existing) && Array.isArray(this.tabs)
+          && existing.filter((t) => t?.decky).length !== this.tabs.length) {
+        for (let i = existing.length - 1; i >= 0; i--) if (existing[i]?.decky) existing.splice(i, 1);
+      }
+    } catch { /* leave Decky's own behaviour */ }
+    return orig.call(this, existing, visible);
+  };
+  h.__egpuDedup = true;
+};
 const qamTab = (on: boolean) => { const h = (window as any).__TABS_HOOK_INSTANCE;
   if (typeof h?.add !== "function" || typeof h?.removeById !== "function") return;
+  fixTabsRender(h);
   h.removeById(QAM_TAB_ID); if (on) h.add({ id: QAM_TAB_ID, title: null, content: <QamPanel />, icon: <BsGpuCard /> }); };
 // the tab's options (read at load and on each change) and, with "only with an eGPU", the bus check every 5 s
 const tabPref = { on: false, egpuOnly: false, shown: false };
 const tabSync = async () => { const want = tabPref.on && (!tabPref.egpuOnly || (await getKeepAwake()).egpu);
   if (want !== tabPref.shown) { tabPref.shown = want; qamTab(want); } };
-const tabPrefs = (g: GpuKeep) => { tabPref.on = !!g.qam_tab; tabPref.egpuOnly = !!g.qam_tab_egpu_only; return tabSync(); };
+const tabPrefs = (g: GpuKeep) => { tabPref.on = !!g.qam_tab; tabPref.egpuOnly = !!g.qam_tab_egpu_only;
+  if (tabPref.on) fixTabsRender((window as any).__TABS_HOOK_INSTANCE);   // copies left by earlier versions go at the next redraw
+  return tabSync(); };
 const keepPage: { on: boolean; tab: "main" | "details" | "setup" | "nvidia" | "amd" | "tv" | "shaders" | "presets" } = { on: false, tab: "main" };
 // ROG Ally / XG Mobile: opening an NVIDIA settings dropdown remounts the menu there, which dropped the picked value before
 // Apply (SilverplayerX, 0.7.226: "nothing can be changed"). Kept here like the page, on that machine only.
@@ -1561,6 +1583,6 @@ export default definePlugin(() => {
   title: <Title />,
   content: <Content />,
   icon: <FaPlug />,
-  onDismount() { qamTab(false); clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
+  onDismount() { if (tabPref.shown || tabPref.on) qamTab(false); clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
 };
 });
