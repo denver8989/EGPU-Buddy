@@ -1631,6 +1631,17 @@ def _support_report():
             for f in sorted(glob.glob(d + "/*")):
                 keep = [l.strip()[:200] for l in _read(f).splitlines() if re.search(r"GAMESCOPE|OUTPUT_CONNECTOR|VULKAN|EGPU Buddy|^\.", l)]
                 lines.append(f"{f}: " + (" | ".join(keep[:8]) or "(nothing gamescope-related)"))
+        # /usr/local must lead to /var/usrlocal (EGPU Buddy's programs); a system extension with its own usr/local hides it
+        ul = os.path.realpath("/usr/local")
+        lines += ["", f"## Bazzite /usr/local: {'ok (/var/usrlocal)' if ul == '/var/usrlocal' else 'HIDDEN: it is ' + ul + ', not /var/usrlocal (EGPU Buddy programs missing)'}"]
+        for x in sorted(glob.glob("/etc/extensions/*") + glob.glob("/run/extensions/*") + glob.glob("/var/lib/extensions/*") + glob.glob("/usr/lib/extensions/*")):
+            if os.path.isdir(x):
+                own = os.path.exists(os.path.join(x, "usr/local"))
+            else:
+                own = any(re.match(r"^usr/local(/|$)", l) for l in _sh(["timeout", "20", "systemd-dissect", "--list", x], 25)[1].splitlines())
+            try: when = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.lstat(x).st_mtime))
+            except OSError: when = "?"
+            lines.append(f"extension {x} (changed {when}){' · BRINGS ITS OWN usr/local' if own else ''}")
         lines += ["", "## Bazzite NVIDIA driver"] + (_sh(["/usr/local/sbin/egpu-bazzite-driver", "--status"], 20)[1].splitlines()
                                                    if os.path.exists("/usr/local/sbin/egpu-bazzite-driver") else ["(not installed)"])
         blog = _read("/var/log/egpu-bazzite-driver.log").splitlines()

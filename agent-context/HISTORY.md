@@ -30,3 +30,4 @@
 - 2026-11-18 — Claude (remote): Mod Maniac diagnostic help (Extras toggle: other Decky plugins off via Decky's disabled_plugins, recommendations for mods / Proton builds, exact restore, uninstall restore) added to unreleased 0.7.304; desktop-detach DRM logging for the Ally. Release + hardware test pending.
 - 2026-11-18 — Claude (remote): owner reproduces the stuck Steam logo on the LG2 (EGPU-STUCKLOGO, handed to the on-device session); 0.7.304 built and verified remotely but not publishable from the remote session; owner approved the release.
 - 2026-11-23 — Claude (remote): installers detect an existing install (.run front end + one-line script), README "pick one method"; 0.7.309 on master, not released.
+- 2026-12-03 — Claude (remote): QAM tab duplicate icons fixed (Decky tabs hook re-adds without removing); Bazzite /usr/local hidden by a system extension diagnosed (1khanfusion) + named in selfheal/report; 0.7.316 on master, not released.

@@ -2,6 +2,11 @@
 
 Read this first, then `agent-context/ACTIVE_TASK.md`, `AGENTS.md`, and `CLAUDE.md`.
 
+## Checkpoint — 2026-12-03 (Claude remote session_01VL2HtjLTr9tZCDReBmPqeS)
+
+- EGPU-QAMTABDUP (Czeladnik's sidebar of plug/GPU icons, optional QAM tab on) fixed; EGPU-BZ45 (1khanfusion, Bazzite: /usr/local hidden, likely by a new easyanticheat_eos system extension) diagnosed + Bazzite-only diagnostics added. Both on master as 0.7.316, NOT released (owner not asked yet; Actions workflow only on request). Details in the ledger. Stand-in tested only.
+- Nothing broke; no live machine touched (remote session). No ownership retained. Other sessions' tasks untouched.
+
 ## Checkpoint — 2026-11-30 (Claude on-device session_01Xtj5c2GBYWmjUXykQ3KMuT)
 
 - RELEASED 0.7.310 (SteamOS 620 driver base paths: driver lost every restart, issue #11; boot-enumerate never unbinds an in-use GPU) and 0.7.311 (Decky pre-release repair installed stable Decky: shared installer picks by file name). Both stand-in tested only.

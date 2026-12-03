@@ -36,6 +36,19 @@ if [ $need = 1 ]; then
   fi
   EGPU_TARGET_USER=$USER_NAME EGPU_AUTO_YES=1 EGPU_COMPONENTS=core,session,gamescope,bootpolicy,desktopapp EGPU_PREBUILT_GAMESCOPE="$HERE/prebuilt/gamescope-gbm" \
     EGPU_ACCEPT_UNTESTED=1 EGPU_DEFER_GAMESCOPE_BUILD=1 bash "$HERE/install.sh" >>$SLOG 2>&1 && log "repair done" || log "repair reported errors (see $SLOG)"
+  # Bazzite: /usr/local is a link to the writable /var/usrlocal, where EGPU Buddy's programs live. A system extension that
+  # carries its own usr/local folder hides that link once merged: /usr/local turns read-only and empty, every EGPU Buddy
+  # program is "No such file or directory" and the repair above cannot write (1khanfusion, 2026-12-02, after a new
+  # "easyanticheat_eos" extension appeared). Say which extension does it. Read-only; nothing is changed.
+  if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release && [ -d /var/usrlocal ] && [ "$(readlink -f /usr/local)" != /var/usrlocal ]; then
+    hide=""
+    for x in /etc/extensions/* /run/extensions/* /var/lib/extensions/* /usr/lib/extensions/*; do
+      [ -e "$x" ] || continue
+      if [ -d "$x" ]; then [ -e "$x/usr/local" ] && hide="$hide ${x##*/}"
+      elif command -v systemd-dissect >/dev/null 2>&1; then timeout 20 systemd-dissect --list "$x" 2>/dev/null | grep -qE '^usr/local(/|$)' && hide="$hide ${x##*/} ($x)"; fi
+    done
+    log "Bazzite: /usr/local no longer leads to /var/usrlocal (it is $(readlink -f /usr/local)), so EGPU Buddy's programs cannot be found or reinstalled.${hide:+ System extension(s) that bring their own usr/local:$hide.} Remove that extension (or ask its maker to leave usr/local out), then restart."
+  fi
   [ -n "$ro" ] && $ro enable >/dev/null 2>&1
 fi
 # SteamOS: the driver is a system extension on /home (the 5 GB system partition cannot hold it). Re-activate it now;
