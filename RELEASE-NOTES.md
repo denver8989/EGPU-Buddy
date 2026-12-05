@@ -2,6 +2,7 @@
 
 - Fixed: with the optional "EGPU Buddy tab in Quick Access" on, the Quick Access sidebar could fill up with copies of Decky's plug icon and EGPU Buddy's GPU icon. Decky added its tabs again each time ours was shown or hidden (switching the option, "Only while an eGPU is attached", a plugin update) without taking the old ones away. EGPU Buddy now clears them first; copies already there go at the next opening of the menu. (Only with that option on; nothing changes for anyone else.)
 - New: Bazzite: when a system extension hides /usr/local (where EGPU Buddy's programs live), the boot self-repair and the support report now say which extension it is. Seen after an "easyanticheat_eos" extension appeared: every EGPU Buddy program was missing and the repair could not write. (Bazzite only; report and log only, nothing is changed.)
+- Fixed: the plugin's package now names its GitHub repository, so DeckyHub can recognise an installed EGPU Buddy and offer updates (#12). The plugin's store picture link works again.
 
 0.7.315 — Driver settings: no more return to 615 / 610; the beta driver shows up right after an update.
 
