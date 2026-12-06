@@ -1,0 +1,9 @@
+[Unit]
+Description=EGPU Buddy (Bazzite): watch for system extensions being added or removed
+
+[Path]
+PathChanged=/var/lib/extensions
+PathChanged=/etc/extensions
+
+[Install]
+WantedBy=multi-user.target

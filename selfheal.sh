@@ -19,6 +19,9 @@ ro=$(command -v steamos-readonly || true)
 UH=$(getent passwd "$USER_NAME" | cut -d: -f6); stray=0
 for d in "$UH"/homebrew/plugins/EGPU-Buddy.bak*; do [ -d "$d" ] && { rm -rf "$d"; stray=1; log "removed stray plugin copy $d"; }; done
 [ "$stray" = 1 ] && systemctl try-restart plugin_loader.service >/dev/null 2>&1
+# Bazzite: an extension with its own usr/local hides EGPU Buddy's programs; lay /var/usrlocal back first (the unit does this
+# too, but an install from before it existed only gets the unit from the repair below, which needs /usr/local writable)
+[ -f "$HERE/usrlocal-keep.sh" ] && bash "$HERE/usrlocal-keep.sh"
 need=0
 [ -x /usr/local/sbin/nv-egpu-buddy-privileged ] && [ -x /usr/local/sbin/egpu-hotplug-mount.sh ] || need=1
 [ "$(cat /etc/nv-egpu-buddy/version 2>/dev/null)" = "$VER" ] || need=1

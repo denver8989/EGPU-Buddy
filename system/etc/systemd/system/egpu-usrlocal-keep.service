@@ -1,0 +1,13 @@
+[Unit]
+Description=EGPU Buddy (Bazzite): keep /usr/local reachable when a system extension brings its own usr/local
+After=systemd-sysext.service local-fs.target
+RequiresMountsFor=/home/deck/.local/share/steamos-egpu-buddy /var/usrlocal
+Before=egpu-buddy-selfheal.service egpu-boot-enumerate.service egpu-mount.service
+ConditionPathExists=/home/deck/.local/share/steamos-egpu-buddy/usrlocal-keep.sh
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/deck/.local/share/steamos-egpu-buddy/usrlocal-keep.sh --unit
+
+[Install]
+WantedBy=multi-user.target

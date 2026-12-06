@@ -367,6 +367,8 @@ for u in egpu-mount egpu-boot-enumerate egpu-conditional-session egpu-buddy-self
 # CachyOS NVIDIA install: EGPU Buddy's gamescope is built into the installed gamescope version (egpu-gamescope-repair), checked after start-up
 [ -f /etc/systemd/system/egpu-buddy-gamescope-repair.timer ] && ! command -v steamos-readonly >/dev/null 2>&1 && [ '$IS_BAZZITE' != 1 ] && [ \"\$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)\" != amd ] && systemctl enable egpu-buddy-gamescope-repair.timer >/dev/null 2>&1 || true
 [ -f /etc/systemd/system/egpu-driver-prebuild.timer ] && { command -v steamos-readonly >/dev/null 2>&1 || [ '$IS_BAZZITE' = 1 ]; } && systemctl enable --now egpu-driver-prebuild.timer >/dev/null 2>&1 || true
+# Bazzite only: a system extension with its own usr/local (Easy Anti-Cheat's) hides EGPU Buddy's programs; lay them back
+[ -f /etc/systemd/system/egpu-usrlocal-keep.service ] && [ '$IS_BAZZITE' = 1 ] && systemctl enable egpu-usrlocal-keep.service >/dev/null 2>&1 && systemctl enable --now egpu-usrlocal-keep.path >/dev/null 2>&1 || true
 # the session shim (runs as the user) writes its crash mark here, so the folder must be the user's (an older deploy left it root's)
 mkdir -p $USER_HOME/.local/state/nv-egpu-buddy && chown $USER_NAME: $USER_HOME/.local/state $USER_HOME/.local/state/nv-egpu-buddy 2>/dev/null || true
 systemctl start egpu-decky-guard.service >/dev/null 2>&1 || true
@@ -720,7 +722,7 @@ PERSIST="$USER_HOME/.local/share/steamos-egpu-buddy"
 if [ "$(readlink -f "$ROOT")" != "$(readlink -f "$PERSIST")" ]; then
   say "== keeping a copy of this release in $PERSIST (self-heal source)"
   umkdir "$PERSIST"; rm -rf "$PERSIST"/{system,user,packaging,prebuilt,desktop-app,decky-plugin,docs,installer}
-  cp -a "$ROOT"/{system,user,packaging,desktop-app,decky-plugin,docs,installer,install.sh,uninstall.sh,selfheal.sh,VERSION,README.md,TESTED.md,CREDITS.md,LICENSE} "$PERSIST"/ 2>/dev/null || true
+  cp -a "$ROOT"/{system,user,packaging,desktop-app,decky-plugin,docs,installer,install.sh,uninstall.sh,selfheal.sh,usrlocal-keep.sh,VERSION,README.md,TESTED.md,CREDITS.md,LICENSE} "$PERSIST"/ 2>/dev/null || true
   [ -d "$ROOT/prebuilt" ] && cp -a "$ROOT/prebuilt" "$PERSIST"/
 fi
 if command -v pacman >/dev/null 2>&1; then

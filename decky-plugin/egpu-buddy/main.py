@@ -1633,7 +1633,8 @@ def _support_report():
                 lines.append(f"{f}: " + (" | ".join(keep[:8]) or "(nothing gamescope-related)"))
         # /usr/local must lead to /var/usrlocal (EGPU Buddy's programs); a system extension with its own usr/local hides it
         ul = os.path.realpath("/usr/local")
-        lines += ["", f"## Bazzite /usr/local: {'ok (/var/usrlocal)' if ul == '/var/usrlocal' else 'HIDDEN: it is ' + ul + ', not /var/usrlocal (EGPU Buddy programs missing)'}"]
+        laid = "egpu-usrlocal" in _sh(["findmnt", "-n", "-o", "SOURCE", "/usr/local"], 5)[1].split()
+        lines += ["", f"## Bazzite /usr/local: {'ok (/var/usrlocal)' if ul == '/var/usrlocal' else 'hidden by an extension, /var/usrlocal laid back on top (ok)' if laid else 'HIDDEN: it is ' + ul + ', not /var/usrlocal (EGPU Buddy programs missing)'}"]
         for x in sorted(glob.glob("/etc/extensions/*") + glob.glob("/run/extensions/*") + glob.glob("/var/lib/extensions/*") + glob.glob("/usr/lib/extensions/*")):
             if os.path.isdir(x):
                 own = os.path.exists(os.path.join(x, "usr/local"))
@@ -2044,6 +2045,8 @@ def _system_report():
     osr = dict(l.split("=", 1) for l in _read("/etc/os-release").splitlines() if "=" in l)
     L += ["", "## System", " · ".join(f"{k}={osr[k].strip(chr(34))}" for k in ("ID", "ID_LIKE", "VERSION", "VARIANT_ID", "BUILD_ID", "IMAGE_ID")
                                      if k in osr), f"kernel cmdline: {_read('/proc/cmdline')[:600]}"]
+    eac = _eac_evidence()
+    L.append(f"Easy Anti-Cheat (Linux v2): {'FOUND (not compatible with EGPU Buddy): ' + ', '.join(eac[:6]) if eac else 'not found'}")
     imm = []
     if os.path.exists("/run/ostree-booted"): imm.append("ostree (read-only /usr)")
     if shutil.which("steamos-readonly"): imm.append("steamos-readonly: " + (_sh(["steamos-readonly", "status"], 5)[1] or "?"))
@@ -2343,8 +2346,26 @@ def _mod_maniac():
             "parts": {"plugins": len(plugins), "proton": len(tools), "launch": len(lo), "system": count - len(plugins) - len(tools) - len(lo)}}
 
 
+EAC_WHY = ("EGPU Buddy is not compatible with Easy Anti-Cheat (Linux v2): EAC games refuse to start with EGPU Buddy's patched "
+           "driver, its signing key and its eGPU kernel settings, and EAC's own boot entry loads only a stock driver without the "
+           "eGPU hot-plug fixes (unplugging there while the eGPU is in use is unsafe)")
+
+
+def _eac_evidence():
+    """Easy Anti-Cheat Linux v2 on this machine: Epic's system extension and service (any distro), or CachyOS's EAC kernel.
+    Not a target (owner, 2026-12-06): only detected to warn."""
+    ev = [p for g in ("/etc/extensions/easyanticheat*", "/run/extensions/easyanticheat*", "/var/lib/extensions/easyanticheat*",
+                      "/usr/local/bin/easyanticheat_eos", "/var/lib/easyanticheat_eos", "/usr/lib/modules/*-eac*", "/boot/*cachyos-eac*")
+          for p in glob.glob(g)]
+    if "eac" in os.uname().release.split("-"): ev.insert(0, f"running kernel {os.uname().release}")
+    return ev
+
+
 def _conflicts():
     found = []
+    eac = _eac_evidence()
+    if eac:
+        found.append({"id": "eac", "name": "Easy Anti-Cheat (Linux v2)", "url": "", "why": EAC_WHY, "evidence": eac[:6], "removable": False})
     for cid, c in CONFLICTS.items():
         ev = [p for g in c["bins"] + c["marks"] for p in glob.glob(g)]
         if cid == "all-ways-egpu":
@@ -2622,6 +2643,15 @@ class Plugin:
         _decky_ui["seen"] = time.time()   # the plugin's UI polls this every 5 s from the moment Decky loads it
         d = _settings(); text = d.pop("notice", "")
         if text: _save_settings(d); return text
+        eac = _eac_evidence()
+        key = (_read("/proc/sys/kernel/random/boot_id").strip() if eac and eac[0].startswith("running kernel") else "") + "|".join(eac)
+        if eac and d.get("eac_warned") != key:   # once per new finding (and once per boot of the EAC kernel)
+            d["eac_warned"] = key; _save_settings(d)
+            _sh(["logger", "-t", "egpu-buddy", f"Easy Anti-Cheat found: {', '.join(eac[:3])}"], 3)
+            return ("This is Easy Anti-Cheat's boot: EGPU Buddy's driver cannot load here. Do not unplug the eGPU while it is in use; "
+                    "use your normal boot entry for the eGPU." if eac[0].startswith("running kernel") else
+                    "Easy Anti-Cheat (Linux v2) was installed. EGPU Buddy is not compatible with it: EAC games will not start "
+                    "with EGPU Buddy's driver and eGPU settings.")
         # root services leave a one-line notice here (e.g. the driver being built ahead of a staged SteamOS update)
         try: text = open("/run/nvegpu/notice").read().strip(); os.remove("/run/nvegpu/notice")
         except OSError: text = ""

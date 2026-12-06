@@ -1,7 +1,8 @@
-0.7.316 — Quick Access tab: no more pile of icons; Bazzite: a system extension that hides EGPU Buddy is named.
+0.7.316 — Quick Access tab: no more pile of icons; Bazzite: EGPU Buddy survives Easy Anti-Cheat's system extension; a warning when Easy Anti-Cheat is installed.
 
 - Fixed: with the optional "EGPU Buddy tab in Quick Access" on, the Quick Access sidebar could fill up with copies of Decky's plug icon and EGPU Buddy's GPU icon. Decky added its tabs again each time ours was shown or hidden (switching the option, "Only while an eGPU is attached", a plugin update) without taking the old ones away. EGPU Buddy now clears them first; copies already there go at the next opening of the menu. (Only with that option on; nothing changes for anyone else.)
-- New: Bazzite: when a system extension hides /usr/local (where EGPU Buddy's programs live), the boot self-repair and the support report now say which extension it is. Seen after an "easyanticheat_eos" extension appeared: every EGPU Buddy program was missing and the repair could not write. (Bazzite only; report and log only, nothing is changed.)
+- Fixed: Bazzite: installing Easy Anti-Cheat (for Fortnite and other EAC games) hid every EGPU Buddy program. Its system extension brings its own /usr/local folder, which covered EGPU Buddy's. EGPU Buddy now lays its folder back on top at boot and whenever an extension is added, so both are there. The report says which extension did it. (Bazzite only; nothing changes when no extension does this.)
+- New: a warning when Easy Anti-Cheat (Linux v2) is installed or its CachyOS boot entry is running. EGPU Buddy is not compatible with it: EAC games will not start with EGPU Buddy's driver and eGPU settings, and EAC's boot runs a stock driver without the hot-plug fixes. Also shown before an install and in the support report.
 - Fixed: the plugin's package now names its GitHub repository, so DeckyHub can recognise an installed EGPU Buddy and offer updates (#12). The plugin's store picture link works again.
 
 0.7.315 — Driver settings: no more return to 615 / 610; the beta driver shows up right after an update.
