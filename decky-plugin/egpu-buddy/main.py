@@ -2540,6 +2540,20 @@ def _preset_app(path):
     return ""
 
 
+def _usrlocal_keep():
+    """Bazzite: a system extension with its own usr/local (Easy Anti-Cheat's) hides /usr/local -> /var/usrlocal, i.e. every
+    EGPU Buddy program, and an update cannot write there either. Same as usrlocal-keep.sh (the boot unit), done here too so a
+    machine that is already hidden recovers as soon as this plugin version loads."""
+    if os.geteuid() != 0 or not os.path.isdir("/var/usrlocal") or os.path.realpath("/usr/local") == "/var/usrlocal" \
+            or not re.search(r'^(ID|NAME)="?bazzite', _read("/etc/os-release"), re.M | re.I) \
+            or "egpu-usrlocal" in _sh(["findmnt", "-n", "-o", "SOURCE", "/usr/local"], 5)[1].split():
+        return
+    w = "/var/lib/nvegpu/usrlocal-work"; shutil.rmtree(w, ignore_errors=True); os.makedirs(w, exist_ok=True)
+    rc = _sh(["mount", "-t", "overlay", "egpu-usrlocal", "-o", f"lowerdir=/usr/local,upperdir=/var/usrlocal,workdir={w}", "/usr/local"], 15)[0]
+    _sh(["logger", "-t", "egpu-usrlocal-keep", "a system extension hid /usr/local (EGPU Buddy's programs); /var/usrlocal laid back on top "
+         + ("of it" if rc == 0 else "FAILED")], 3)
+
+
 class Plugin:
     async def get_update_status(self):
         d = _settings()
@@ -3648,6 +3662,7 @@ class Plugin:
             _keep_awake(True)   # survives reboots and plugin restarts
         if os.path.realpath(PLUGIN_DIR) == os.path.realpath(PLUGIN_LIVE) and _drop_stray_plugin_copies():
             decky.logger.info("removed stray plugin copies from homebrew/plugins")
+        await asyncio.to_thread(_usrlocal_keep)   # Bazzite: before anything below needs /usr/local
         await asyncio.to_thread(_unstick_audio_detach)   # before the update below touches the system (at most ~2 minutes)
         await asyncio.sleep(8)
         threading.Thread(target=_continue_update, daemon=True).start()   # second half of a plugin-first update, if one is pending
