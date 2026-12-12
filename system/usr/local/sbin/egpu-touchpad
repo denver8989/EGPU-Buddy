@@ -150,12 +150,14 @@ def screen_state():
             _took[0] = None
             if gm_keeps(c):   # shows the picture's framebuffer, not Game Mode
                 continue
-            # dark = no picture or the backlight really at 0. Not bl_power: amdgpu ignores it, so it stays "off" from an
-            # earlier panel-off while the panel is lit again (Game Mode fell back to the panel and the touchpad kept the
-            # touchscreen, 2026-11-11)
-            bl = [(open(b + "/actual_brightness").read().strip() if os.path.exists(b + "/actual_brightness") else open(b + "/brightness").read().strip())
+            # dark = no picture, or the backlight set to 0 (the panel-off, KDE's screen-off) or really at 0. Not bl_power:
+            # amdgpu ignores it, so it stays "off" from an earlier panel-off while the panel is lit again (Game Mode fell
+            # back to the panel, which also sets the brightness again, and the touchpad kept the touchscreen, 2026-11-11).
+            # Not actual_brightness alone: amdgpu keeps a minimum backlight and reports it (996 of 472000 with brightness 0
+            # on the Legion Go 2), so the touchpad went off one second after every panel-off (2026-12-13)
+            bl = [any(os.path.exists(f"{b}/{f}") and open(f"{b}/{f}").read().strip() == "0" for f in ("brightness", "actual_brightness"))
                   for b in glob.glob("/sys/class/backlight/*")]
-            dark = not lit or (bool(bl) and all(v == "0" for v in bl))
+            dark = not lit or (bool(bl) and all(bl))
         elif lit:
             other = True
     return dark, other
@@ -620,13 +622,24 @@ def mt_positions(fd, n):
     return {s: (vals[0][s], vals[1][s]) for s in range(n)}
 
 
+_guards = []
+
+
 def guardian(ui):
     """A small child process that shares the virtual touchpad. If the touchpad process dies in any way (even kill -9),
     it lets go of every finger and button while the device still exists, waits for the desktop to take that in, then
     exits. A device removed with its button down can leave KDE holding that press for good (2026-11-10)."""
     import signal
+    for p in list(_guards):   # reap the guardians of earlier touchpads (each on/off left one behind: 288 after a week)
+        try:
+            if os.waitpid(p, os.WNOHANG)[0]:
+                _guards.remove(p)
+        except ChildProcessError:
+            _guards.remove(p)
     r, w = os.pipe()
-    if os.fork():
+    pid = os.fork()
+    if pid:
+        _guards.append(pid)
         os.close(r); return w   # the touchpad keeps the write end: when it dies (or closes it), the guardian reads end-of-file
     try:
         os.close(w)
