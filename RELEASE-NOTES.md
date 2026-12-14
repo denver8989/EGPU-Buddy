@@ -1,3 +1,8 @@
+0.7.317 — NVIDIA eGPUs: full 16 GB graphics memory window on every plug-in; no more restart loop when booting with the eGPU connected.
+
+- Fixed: the NVIDIA driver grabbed the eGPU a fraction of a second after it was plugged in, before EGPU Buddy could make room for the full 16 GB memory window, so most sessions ran with 256 MB. The driver now waits for EGPU Buddy, which sets the full window first. (NVIDIA eGPUs.)
+- Fixed: starting the machine with the eGPU connected could restart it over and over. The same early grab meant EGPU Buddy had to take the card back from the driver during start-up, and that is what reset the machine. (NVIDIA eGPUs.)
+
 0.7.316 — Quick Access tab: no more pile of icons; Bazzite: EGPU Buddy survives Easy Anti-Cheat's system extension; a warning when Easy Anti-Cheat is installed.
 
 - Fixed: with the optional "EGPU Buddy tab in Quick Access" on, the Quick Access sidebar could fill up with copies of Decky's plug icon and EGPU Buddy's GPU icon. Decky added its tabs again each time ours was shown or hidden (switching the option, "Only while an eGPU is attached", a plugin update) without taking the old ones away. EGPU Buddy now clears them first; copies already there go at the next opening of the menu. (Only with that option on; nothing changes for anyone else.)
