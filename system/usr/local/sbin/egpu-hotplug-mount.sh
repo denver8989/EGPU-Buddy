@@ -949,6 +949,12 @@ elif [ "$crosstalk" = 1 ]; then
   log "eGPU display up + iGPU desktop (crosstalk) -> re-login for NVIDIA-only"; sleep 2; gpu_healthy && relogin_session
 else
   log "eGPU display up + already NVIDIA-only desktop -> leave as-is"
+  # A boot straight into the eGPU desktop never takes the relogin path above, so nothing turned the handheld panel off:
+  # it stayed lit with the boot's last frame (KWin on the NVIDIA card never lists it), and the touchscreen-as-touchpad
+  # rightly treated it as a live screen (2026-12-14). Same panel-off as after the relogin; a no-op when it is already off.
+  if [ "$(cat /sys/class/backlight/*/bl_power 2>/dev/null | head -1)" = 0 ]; then
+    /usr/local/sbin/egpu-panel off >/dev/null 2>&1 && log "handheld panel off (unowned next to the NVIDIA-only desktop)"
+  fi
 fi
 # egpu_external_only runs in the background; this script is a transient systemd unit, and when its main process exits
 # systemd kills the rest of the cgroup. Wait for it, or the panel stays on next to the eGPU display (2026-09-18).

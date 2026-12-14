@@ -2,6 +2,7 @@
 
 - Fixed: the NVIDIA driver grabbed the eGPU a fraction of a second after it was plugged in, before EGPU Buddy could make room for the full 16 GB memory window, so most sessions ran with 256 MB. The driver now waits for EGPU Buddy, which sets the full window first. (NVIDIA eGPUs.)
 - Fixed: starting the machine with the eGPU connected could restart it over and over. The same early grab meant EGPU Buddy had to take the card back from the driver during start-up, and that is what reset the machine. (NVIDIA eGPUs.)
+- Fixed: starting the machine with the eGPU connected left the handheld screen lit with the start-up picture, so the touchscreen-as-touchpad never switched on. The handheld screen now turns off like it does after a plug-in. (Touchpad option, NVIDIA eGPUs.)
 - Fixed: a monitor on the eGPU could go black ("no signal") after the desktop moved to the eGPU, and come back only for moments. Each screen change re-ran the plug-in setup, which reset the eGPU's connection under the running screen. A running eGPU is now left alone. (NVIDIA eGPUs.)
 
 0.7.316 — Quick Access tab: no more pile of icons; Bazzite: EGPU Buddy survives Easy Anti-Cheat's system extension; a warning when Easy Anti-Cheat is installed.
