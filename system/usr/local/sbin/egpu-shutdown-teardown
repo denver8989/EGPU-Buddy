@@ -74,5 +74,17 @@ lspci -Dn 2>/dev/null | grep -qE ' 0300: 10de:' || exit 0
 log "=== shutdown: egpu-safe-detach --teardown-only ==="
 /usr/local/sbin/egpu-safe-detach --teardown-only >>"$LOG" 2>&1; rc=$?
 log "=== teardown rc=$rc; eGPU on bus: $(lspci -Dn 2>/dev/null | grep -cE ' 0300: 10de:') ==="
+# Close the PCIe tunnel too (de-authorize the eGPU's Thunderbolt device), so the next power-on finds the box exactly as
+# after an unplug + replug. With only the GPU removed and the tunnel left up, a plain restart with the eGPU connected
+# looped at power-on on the owner's Legion Go 2 (twice on 2026-12-14, nothing logged by Linux), while unplug + replug
+# before power-on always booted. boltd authorizes the box again at the next boot (it is enrolled), and the plug-in path
+# attaches it. Only after a clean teardown: never with the GPU still on the bus.
+if [ "$rc" = 0 ] && ! lspci -Dn 2>/dev/null | grep -qE ' 0300: 10de:'; then
+  for d in /sys/bus/thunderbolt/devices/*-*; do
+    case "${d##*/}" in *:*|*-0) continue ;; esac
+    [ "$(cat "$d/authorized" 2>/dev/null)" = 1 ] || continue
+    echo 0 > "$d/authorized" 2>/dev/null && log "Thunderbolt device ${d##*/} ($(cat "$d/device_name" 2>/dev/null)) de-authorized: tunnel closed for power-on"
+  done
+fi
 # never fail the stop job: shutdown continues either way, and the log says what happened
 exit 0
