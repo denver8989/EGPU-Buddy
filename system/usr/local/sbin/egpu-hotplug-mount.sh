@@ -279,6 +279,19 @@ if [ "$cfg" = "ffffffff" ] || [ "$(cat /sys/bus/pci/devices/$gpu/current_link_wi
   exit 0
 fi
 GDEV=/sys/bus/pci/devices/$gpu
+# A screen change on the eGPU (a monitor waking, a cable in its DP port, KWin switching an output) fires this script
+# again through 99-egpu-output-hotplug.rules. The bring-up below retrains the PCIe link and rewrites BAR0 — under a GPU
+# that is scanning out, that blipped the link, the monitor dropped to "no signal", which fired the rule again: the
+# owner's ultrawide went black after the switch to the eGPU desktop and came back only for moments (2026-12-14, nine
+# re-runs in four minutes). A GPU whose display node is open is running: only the session check below runs for it.
+_live=0
+if [ -L "$GDEV/driver" ] && [ "$(basename "$(readlink "$GDEV/driver")")" = nvidia ]; then
+  for _cd in "$GDEV"/drm/card[0-9]*; do
+    [ -e "$_cd" ] && fuser -s "/dev/dri/${_cd##*/}" 2>/dev/null && _live=1
+  done
+fi
+[ "$_live" = 1 ] && log "eGPU already running a display: PCIe bring-up skipped (no link retrain under a live screen)"
+if [ "$_live" != 1 ]; then
 
 # ---- per-card quirks ---------------------------------------------------------------------------
 # SEGMENTED ON PURPOSE: this changes nothing for the card this project was built and tested with.
@@ -611,6 +624,7 @@ _pv load-nvidia
 _aud="${gpu%.*}.1"; [ -e "/sys/bus/pci/devices/$_aud" ] && [ ! -L "/sys/bus/pci/devices/$_aud/driver" ] && echo "$_aud" > /sys/bus/pci/drivers/snd_hda_intel/bind 2>/dev/null   # re-bind audio fn after an unbind+FLR
 _pv load-modeset
 _pv load-drm
+fi   # not already running a display
 for _ in $(seq 1 15); do compgen -G "$GDEV/drm/card*" >/dev/null && break; sleep 1; done
 # see card_for_pci in nv-egpu-gamescope-session: a stale DRM card has no connectors, and
 # aiming the session at it crash-loops Game Mode into a black screen. Take a card WITH outputs.
