@@ -201,16 +201,25 @@ held=""; [ -n "$nodes" ] && held=$(fuser -v $nodes 2>&1 | awk 'NR>1&&NF>=3&&!/do
 modprobe -r nvidia_drm nvidia_modeset nvidia_uvm nvidia_peermem nvidia 2>/dev/null
 lsmod | grep -q '^nvidia' && { say "      nvidia stack still loaded: $(lsmod|grep '^nvidia'|awk '{print $1"="$3}'|tr '\n' ' ') -- ABORTING (safe)"; restore_nv; rm -f "$DM"; exit 5; }
 say "      nvidia stack fully unloaded"
+# The card keeps its 16GiB BAR1 request through a software remove AND through a warm reboot (nothing resets it while it
+# stays powered). The owner's LG2 then looped at power-on with the eGPU connected until the box was power-cycled, while a
+# freshly plugged card (stock request) booted and was resized at boot (2026-12-14). Back to stock here, while it is
+# driverless; the next attach resizes it again the normal way.
+/usr/local/sbin/nv-egpu-buddy-privileged rebar-set 8 >/dev/null 2>&1 && say "      BAR1 request back to stock for the next enumeration"
 
 
 # ---- 4. PCI-remove the GPU functions (Thunderbolt tunnel stays up -> rescan re-attach) ----
 say "[4/5] PCI-removing $GPU (+audio fn) — tunnel left up for software re-attach…"
+# our own removal, not a cable pull: egpu-surprise-recover stands aside only while this marker exists (a pull during the
+# steps above is a real pull and gets the full recovery, 2026-12-14 panic on replug after a mid-detach unplug)
+mkdir -p /run/nvegpu; : > /run/nvegpu/deliberate-removal
 [ -e "/sys/bus/pci/devices/$GPU/remove" ] || { modprobe --ignore-install nvidia 2>/dev/null; sleep 2; }
 echo 1 > "/sys/bus/pci/devices/$GPU/remove" 2>/dev/null; sleep 3
 [ -e "/sys/bus/pci/devices/$HDA/remove" ] && { echo 1 > "/sys/bus/pci/devices/$HDA/remove" 2>/dev/null; sleep 1; }
 modprobe -r nvidia 2>/dev/null
 
 # ---- 5. verify ----
+rm -f /run/nvegpu/deliberate-removal
 on_bus=$(lspci -Dn 2>/dev/null | grep -cE '0300: 10de:')
 say "[5/5] result:"
 say "      eGPU on bus : $on_bus   (0 = tunnel removed, SAFE TO UNPLUG)"
