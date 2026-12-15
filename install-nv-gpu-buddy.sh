@@ -43,7 +43,7 @@ templ(){ sed -e "s|/home/deck|$USER_HOME|g" -e "s|^deck ALL=|$USER_NAME ALL=|" -
 # what this track puts on the machine (the uninstall removes exactly these)
 SYS_FILES="usr/local/sbin/egpu-detect usr/local/sbin/nv-egpu-buddy-privileged usr/local/bin/nv-egpu-offset-helper usr/local/sbin/egpu-screen
   usr/local/sbin/egpu-report usr/local/sbin/egpu-snapshot usr/local/sbin/egpu-game-running usr/local/sbin/egpu-buddy-update etc/systemd/system/egpu-buddy-selfheal.service"
-USER_FILES=".local/bin/egpu-nvidia-tweaks .local/bin/egpu-steam-ui-fix"
+USER_FILES=".local/bin/egpu-nvidia-tweaks .local/bin/egpu-steam-ui-fix .local/bin/egpu-keep-awake"
 SUDOERS=/etc/sudoers.d/zz-steamos-egpu-buddy
 SH_DROPIN=/etc/systemd/system/egpu-buddy-selfheal.service.d/10-nv-gpu-buddy.conf
 SL_DROPIN="$USER_HOME/.config/systemd/user/steam-launcher.service.d/zz-nv-gpu-buddy.conf"

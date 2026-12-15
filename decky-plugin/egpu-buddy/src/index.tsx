@@ -1234,7 +1234,7 @@ function Content() {
       )}
       {tab === "setup" && awake && (
         <PanelSection title="Sleep">
-          <PanelSectionRow><ToggleField label="Keep awake" disabled={!awake.egpu && !awake.enabled} description={`Off by default. On: while the eGPU is plugged in, the machine never goes to sleep by itself (Steam's sleep timers are set to Never and put back when you switch it off). The Sleep button still works, and the screen can still dim. Without an eGPU it pauses and comes back with the eGPU.${awake.enabled && !awake.egpu ? " Paused: no eGPU plugged in." : ""}`}
+          <PanelSectionRow><ToggleField label="Keep awake" disabled={!awake.egpu && !awake.enabled} description={`Off by default. On: while the eGPU is plugged in, the machine never goes to sleep by itself (Steam's sleep timers are set to Never and put back when you switch it off). The Sleep button still works, and screens still turn off when idle and wake on mouse, keyboard or controller. Without an eGPU it pauses and comes back with the eGPU.${awake.enabled && !awake.egpu ? " Paused: no eGPU plugged in." : ""}`}
             checked={awake.enabled} onChange={(v) => run(async () => { const r = await setKeepAwake(v); const a = await getKeepAwake(); setAwake(a);
               await (v ? steamSleep(0, 0) : steamSleep(a.prev[0], a.prev[1])); return r; })} /></PanelSectionRow>
         </PanelSection>

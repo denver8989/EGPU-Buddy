@@ -1,3 +1,7 @@
+0.7.319 — Keep awake no longer keeps the screens on.
+
+- Fixed: with Keep awake on, the desktop never turned the monitor off when idle. Keep awake now blocks only sleep: screens turn off after the desktop's normal idle time and wake on mouse, keyboard or controller, and the eGPU stays on in the chosen display mode. Game Mode unchanged. (Every setup with Keep awake on.)
+
 0.7.318 — First support for Intel handhelds: MSI Claw 8 EX AI+ and Acer Predator Atlas 8 (testing).
 
 - New: EGPU Buddy now finds the Intel graphics built into these handhelds wherever it only looked for AMD's (Safe Detach, cable-pull recovery, turning the handheld screen off, the backlight, Vulkan for Game Mode and the desktop). (Intel handhelds only; every AMD machine unchanged.)

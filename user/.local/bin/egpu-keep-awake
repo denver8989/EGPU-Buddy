@@ -1,0 +1,23 @@
+#!/bin/bash
+# EGPU Buddy keep awake, started by the plugin with --who="EGPU Buddy keep awake" (its pgrep / pkill tag).
+# Desktop: blocks automatic suspend only, through the desktop's own inhibit (KDE: kde-inhibit --power, GNOME:
+# gnome-session-inhibit --inhibit suspend), so screens still turn off when idle and wake on mouse or keys; the eGPU stays
+# on in its display mode. Game Mode needs nothing here: the plugin sets Steam's own sleep timers to Never.
+# Re-taken whenever the desktop session (its power daemon) changes.
+c=; s=
+stop() { [ -n "$c" ] && { pkill -P "$c" 2>/dev/null; kill "$c" 2>/dev/null; }; c=; }
+trap 'stop; exit 0' TERM INT
+while :; do
+  n=$(pgrep -u "$UID" -f org_kde_powerdevil | head -1); k=kde
+  [ -n "$n" ] || { n=$(pgrep -u "$UID" -x gnome-shell | head -1); k=gnome; }
+  if [ "$n" != "$s" ] || { [ -n "$c" ] && ! kill -0 "$c" 2>/dev/null; }; then
+    stop; s=$n
+    if [ -n "$n" ]; then
+      sleep 3   # the session's power daemon registers its D-Bus names just after it starts
+      if [ $k = kde ] && command -v kde-inhibit >/dev/null; then kde-inhibit --power sleep infinity & c=$!
+      elif [ $k = gnome ] && command -v gnome-session-inhibit >/dev/null; then gnome-session-inhibit --inhibit suspend --inhibit-only & c=$!
+      fi
+    fi
+  fi
+  sleep 10 & wait $!
+done

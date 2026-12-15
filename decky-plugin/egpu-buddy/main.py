@@ -48,7 +48,9 @@ HANDHELD_ART = [
 
 
 # Keep awake (opt-in, only while an eGPU is mounted): Steam's own idle-sleep timers set to Never by the menu (the user's
-# values kept in AWAKE_FLAG and put back on off), plus a logind "idle" block for the desktop. Never a "sleep" block: Steam
+# values kept in AWAKE_FLAG and put back on off), plus egpu-keep-awake for the desktop: the desktop's own suspend-only
+# inhibit, so screens still turn off when idle and wake on input (0.7.319; before, a logind "idle" block also kept every
+# screen on). Never a logind "sleep" block: Steam
 # ignores it for its idle sleep, takes its UI down, has the suspend refused and stays half asleep (spinner on wake), and
 # the Sleep button must keep working. No eGPU on the bus: the menu pauses it (timers put back) and resumes it when one is back.
 AWAKE_FLAG = "/var/lib/nvegpu/keep-awake"
@@ -75,9 +77,15 @@ def _keep_awake(on):
         if not os.path.exists(AWAKE_FLAG) or not os.path.getsize(AWAKE_FLAG):   # remember the user's Steam sleep timers once
             b, a = _steam_sleep_timers()
             open(AWAKE_FLAG, "w").write(f"{b} {a}" if b or a else "900 3600")
-        if not _keep_awake_running():
+        if os.access(f"{USER_HOME}/.local/bin/egpu-keep-awake", os.X_OK):   # pre-0.7.319 block: kept every screen on
+            subprocess.run(["pkill", "-f", f"systemd-inhibit --what=idle --who={AWAKE_WHO}"], capture_output=True)
+        if not _keep_awake_running() and not os.access(f"{USER_HOME}/.local/bin/egpu-keep-awake", os.X_OK):   # system part not updated yet
             subprocess.Popen(["systemd-inhibit", "--what=idle", f"--who={AWAKE_WHO}", "--why=Keep awake is on in EGPU Buddy",
                               "--mode=block", "sleep", "infinity"], start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif not _keep_awake_running():
+            subprocess.Popen(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()],
+                              f"{USER_HOME}/.local/bin/egpu-keep-awake", f"--who={AWAKE_WHO}"], start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         try:
