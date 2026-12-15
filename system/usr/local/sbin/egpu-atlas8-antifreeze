@@ -1,9 +1,15 @@
 #!/bin/bash
 # Acer Predator Atlas 8 only (started by 61-egpu-buddy-acer-atlas-8.rules for its controller's hidraw channels).
 # Keeps one hidraw channel read so its unhandled buttons cannot freeze the controller. Stands down when InputPlumber
-# runs and knows the Atlas 8 (0.86+ or Bazzite's own config): it reads these channels itself.
+# runs with its own Atlas 8 config (0.86+, reads these channels itself), and then drops EGPU Buddy's stopgap copy of
+# Bazzite's config (egpu-atlas8-inputplumber) so the controller is not claimed twice.
 case "${1:-}" in hidraw[0-9]*) ;; *) exit 0 ;; esac
-if systemctl -q is-active inputplumber.service && { compgen -G "/usr/share/inputplumber/devices/*atlas*" || compgen -G "/etc/inputplumber/devices.d/*atlas*"; } >/dev/null; then
-  exit 0
+if compgen -G "/usr/share/inputplumber/devices/*atlas*" >/dev/null; then
+  if [ -e /etc/inputplumber/devices.d/70-egpu-buddy-acer-atlas8.yaml ]; then
+    rm -f /etc/inputplumber/devices.d/70-egpu-buddy-acer-atlas8.yaml /etc/inputplumber/capability_maps.d/egpu-buddy-acer-atlas8.yaml \
+          /var/lib/nvegpu/atlas8-inputplumber-enabled-by-us
+    systemctl --no-block try-restart inputplumber.service
+  fi
+  systemctl -q is-active inputplumber.service && exit 0
 fi
 exec cat "/dev/$1" >/dev/null

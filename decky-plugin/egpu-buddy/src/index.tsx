@@ -532,6 +532,22 @@ const maybeOfferSteamUi = async () => {
 
 // Intel MSI Claw / Acer Predator Atlas 8 without ClawDeck: offered once per plugin load (Not now = never again), from
 // ClawDeck's official GitHub release through Decky's own installer with GitHub's checksum. The backend decides (Intel only).
+// Acer Predator Atlas 8 on SteamOS / CachyOS without InputPlumber Atlas 8 support: Bazzite's stopgap controller
+// config, asked once (either answer is final). The backend decides (Atlas 8, not Bazzite, no native config).
+const getAtlas8FixOffer = callable<[], { offer?: boolean }>("get_atlas8_fix_offer");
+const setAtlas8Fix = callable<[boolean], Result>("set_atlas8_fix");
+let atlasAsked = false;
+const maybeOfferAtlas8Fix = async () => {
+  if (atlasAsked || suiOpen || trialOpen) return;
+  atlasAsked = true;
+  if (!(await getAtlas8FixOffer()).offer) return;
+  showModal(<ConfirmModal strTitle="Fix the Atlas 8 controller?"
+    strDescription="This system's InputPlumber does not support the Acer Predator Atlas 8 controller yet. EGPU Buddy can add the controller setup Bazzite uses: hold the left Task button for the Steam menu and hold the right Predator button for Quick Access. The controller no longer freezes after you press Guide, M1, M2 or the trigger-lock switches; that part is already on. When an InputPlumber update adds support for the Atlas 8, EGPU Buddy removes its copy and the update takes over. The controller restarts for a second."
+    strOKButtonText="Turn on" strCancelButtonText="Not now"
+    onOK={async () => { const r = await setAtlas8Fix(true).catch(() => ({ ok: false } as Result)); toaster.toast({ title: appName(), body: r.ok ? "Atlas 8 controller fix on." : "Could not turn on the Atlas 8 controller fix." }); }}
+    onCancel={() => { setAtlas8Fix(false).catch(() => {}); }} />);
+};
+
 const getClawdeckOffer = callable<[], { device?: string; version?: string; url?: string; hash?: string }>("get_clawdeck_offer");
 const dismissClawdeckOffer = callable<[], Result>("dismiss_clawdeck_offer");
 let clawAsked = false;
@@ -1581,6 +1597,7 @@ export default definePlugin(() => {
     try { await maybeOfferScreen(); } catch { /* backend not up yet */ }
     try { await maybeOfferSteamUi(); } catch { /* backend not up yet */ }
     try { await maybeOfferClawdeck(); } catch { /* backend not up yet */ }
+    try { await maybeOfferAtlas8Fix(); } catch { /* backend not up yet */ }
     try { await awakeCheck(); } catch { /* backend not up yet */ }
     try { if (tabPref.on && tabPref.egpuOnly) await tabSync(); } catch { /* backend not up yet */ }
     try { const ch = await gameResSync(); for (const [id, res] of Object.entries(ch)) (window as any).SteamClient?.Apps?.SetAppResolutionOverride(Number(id), res); } catch { /* backend not up yet */ } }, 5000);

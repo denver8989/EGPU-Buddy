@@ -160,7 +160,8 @@ say where it came from.
   Buddy sets ClawDeck's own `CLAWDECK_XMX=0` switch so its Intel driver stays out of that game.
 - [ublue-os/bazzite](https://github.com/ublue-os/bazzite) PR #6125 (Apache-2.0, HikariKnight) and
   [ShadowBlip/InputPlumber](https://github.com/ShadowBlip/InputPlumber) — the Acer Predator Atlas 8 controller freeze and
-  its workaround (read the controller's extra hidraw channels). EGPU Buddy's version runs only on systems whose
+  its workaround (read the controller's extra hidraw channels), and Bazzite's Atlas 8 InputPlumber controller config,
+  which EGPU Buddy offers on SteamOS / CachyOS. EGPU Buddy's version runs only on systems whose
   InputPlumber does not know the Atlas 8 yet (before 0.86); board IDs for both handhelds come from InputPlumber's configs.
 
 ## Everything else this leans on

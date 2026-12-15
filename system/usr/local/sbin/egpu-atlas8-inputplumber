@@ -1,0 +1,85 @@
+#!/bin/bash
+# Acer Predator Atlas 8 on SteamOS / CachyOS only (offered by the plugin when InputPlumber has no Atlas 8 support yet).
+# Bazzite's Atlas 8 InputPlumber config (ublue-os/bazzite PR #6125, Apache-2.0, HikariKnight): the controller becomes an
+# Xbox Elite pad; hold the left Task button for Guide, hold the right Predator button for the Quick Access Menu.
+# The hidraw channels stay read by egpu-atlas8-antifreeze. Removed again when InputPlumber gains native support (0.86+).
+#   on | off
+set -u
+D=/etc/inputplumber/devices.d/70-egpu-buddy-acer-atlas8.yaml
+C=/etc/inputplumber/capability_maps.d/egpu-buddy-acer-atlas8.yaml
+M=/var/lib/nvegpu/atlas8-inputplumber-enabled-by-us
+case "${1:-}" in
+on)
+  grep -qs F900_PTG /sys/class/dmi/id/board_name || { echo "Not an Acer Predator Atlas 8"; exit 1; }
+  command -v inputplumber >/dev/null || { echo "InputPlumber is not installed"; exit 1; }
+  mkdir -p "${D%/*}" "${C%/*}" "${M%/*}"
+  cat > "$C" <<'YAML'
+# EGPU Buddy: from Bazzite PR #6125 (Apache-2.0). Guide and QAM on hold, their taps do not report yet.
+version: 1
+kind: CapabilityMap
+name: "Acer Atlas 8 (EGPU Buddy)"
+id: egpu_buddy_acer_atlas8
+mapping:
+  - name: Guide (hold)
+    source_events:
+      - keyboard: KeyLeftMeta
+    target_event:
+      gamepad:
+        button: Guide
+  - name: QAM (hold)
+    source_events:
+      - keyboard: KeyF22
+    target_event:
+      gamepad:
+        button: QuickAccess
+filtered_events: []
+YAML
+  cat > "$D" <<'YAML'
+# EGPU Buddy: from Bazzite PR #6125 (Apache-2.0). Removed by EGPU Buddy once InputPlumber ships its own Atlas 8 config.
+version: 1
+kind: CompositeDevice
+name: "Acer Atlas 8"
+single_source: false
+options:
+  auto_manage: true
+matches:
+  - dmi_data:
+      board_name: F900_PTG
+      sys_vendor: Acer
+source_devices:
+  - group: keyboard
+    evdev:
+      name: "  Xbox360 Controller for Windows Keyboard"
+      vendor_id: "0502"
+      product_id: "f901"
+      handler: event*
+  - group: gamepad
+    evdev:
+      name: "  Xbox360 Controller for Windows"
+      vendor_id: "0502"
+      product_id: "f901"
+      handler: event*
+  - group: gamepad
+    evdev:
+      name: Generic X-Box pad
+      vendor_id: "0502"
+      product_id: "f901"
+      handler: event*
+capability_map_id: egpu_buddy_acer_atlas8
+target_devices:
+  - xbox-elite
+  - mouse
+  - keyboard
+YAML
+  if systemctl -q is-active inputplumber.service; then
+    systemctl restart inputplumber.service
+  else
+    touch "$M"; systemctl enable --now inputplumber.service
+  fi
+  echo "Atlas 8 controller fix on" ;;
+off)
+  rm -f "$D" "$C"
+  if [ -e "$M" ]; then rm -f "$M"; systemctl disable --now inputplumber.service; else systemctl try-restart inputplumber.service; fi
+  echo "Atlas 8 controller fix off" ;;
+*) echo "usage: $0 on|off"; exit 2 ;;
+esac

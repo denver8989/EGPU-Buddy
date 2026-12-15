@@ -3207,6 +3207,23 @@ class Plugin:
     async def dismiss_clawdeck_offer(self):
         d = _settings(); d["clawdeck_dismissed"] = 1; _save_settings(d); return {"ok": True}
 
+    async def get_atlas8_fix_offer(self):
+        """Acer Predator Atlas 8 on SteamOS / CachyOS whose InputPlumber has no Atlas 8 config yet (< 0.86): offer
+        Bazzite's stopgap config once (egpu-atlas8-inputplumber). Bazzite ships its own; every other machine gets {}."""
+        if "F900_PTG" not in _read("/sys/class/dmi/id/board_name") or IS_BAZZITE or _settings().get("atlas8_fix_dismissed") \
+           or not shutil.which("inputplumber") or glob.glob("/usr/share/inputplumber/devices/*atlas*") \
+           or os.path.exists("/etc/inputplumber/devices.d/70-egpu-buddy-acer-atlas8.yaml"):
+            return {}
+        return {"offer": True}
+
+    async def set_atlas8_fix(self, on):
+        """Atlas 8 offer answer: Turn on runs the helper; either answer is final (asked once)."""
+        d = _settings(); d["atlas8_fix_dismissed"] = 1; _save_settings(d)
+        if not on:
+            return {"ok": True}
+        rc, out, err = _sh(["/usr/local/sbin/egpu-atlas8-inputplumber", "on"], 60)
+        return {"ok": rc == 0, "message": (out or err).splitlines()[-1] if (out or err) else ""}
+
     async def get_handheld_art(self):
         """Outline of this handheld for the screen picker (handheld-controller-glyphs, MIT, in handhelds/), or "" for the
         generic one. Picked from the DMI names; recoloured to the menu's text colour, strokes 1 px at any size."""

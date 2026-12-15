@@ -619,6 +619,8 @@ if [ "$MODE" = install ] && [ -d /etc/atomic-update.conf.d ]; then
 /etc/systemd/system/egpu-driver-prebuild.service
 /etc/pacman.d/gnupg/**
 /etc/X11/xorg.conf.d/10-egpu-buddy-builtin-gpu.conf
+/etc/inputplumber/devices.d/70-egpu-buddy-acer-atlas8.yaml
+/etc/inputplumber/capability_maps.d/egpu-buddy-acer-atlas8.yaml
 KEEP
 fi
 
