@@ -89,6 +89,11 @@ log() {
 # Vulkan driver: after a Safe Detach in Game Mode no game started (Legion Go S, SteamOS 3.11, report 67QADW). 64-bit first.
 RADEON_ICDS=$(for _f in /usr/share/vulkan/icd.d/radeon_icd.x86_64.json /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/radeon_icd.i686.json; do [ -e "$_f" ] && printf '%s:' "$_f"; done; true)
 RADEON_ICDS=${RADEON_ICDS%:}; RADEON_ICDS=${RADEON_ICDS:-/usr/share/vulkan/icd.d/radeon_icd.json}
+# Intel host (Intel built-in GPU, no AMD one): the built-in GPU's Vulkan driver is Intel's, not radeon
+if grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor; then
+  _i=$(ls -1 /usr/share/vulkan/icd.d/intel_icd.x86_64.json /usr/share/vulkan/icd.d/intel_icd.json /usr/share/vulkan/icd.d/intel_icd.i686.json 2>/dev/null | paste -sd: -)
+  [ -n "$_i" ] && RADEON_ICDS=$_i
+fi
 
 # A Game Mode reload is the moment to finish an update that was staged because the eGPU was in use:
 # the previous session is gone and this one has not taken the display yet. Requiring a detach — or a

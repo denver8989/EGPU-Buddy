@@ -36,6 +36,7 @@ PLUGIN_DIR = getattr(decky, "DECKY_PLUGIN_DIR", "") or os.path.dirname(os.path.a
 HANDHELD_ART = [
     (r"Legion Go S", "lenovo-legion-go-s", "Lenovo Legion Go S"), (r"Legion Go (2|8A.P2)", "lenovo-legion-go-2", "Lenovo Legion Go 2"), (r"Legion Go", "lenovo-legion-go", "Lenovo Legion Go"),
     (r"RC73|Xbox Ally", "asus-rog-xbox-ally", "ROG Xbox Ally"), (r"RC71|RC72|ROG Ally", "asus-rog-ally", "ASUS ROG Ally"),
+    (r"MS-1T91|Claw 8 EX", "msi-claw-8-ex", "MSI Claw 8 EX AI+"), (r"F900_PTG|Atlas 8", "acer-predator-atlas-8", "Acer Predator Atlas 8"),
     (r"Claw A8", "msi-claw-a8", "MSI Claw A8"), (r"Claw", "msi-claw", "MSI Claw"),
     (r"AYANEO.*SLIDE", "ayaneo-slide", "AYANEO Slide"), (r"AYANEO.*KUN", "ayaneo-kun", "AYANEO KUN"), (r"AYANEO.*NEXT", "ayaneo-next", "AYANEO NEXT"),
     (r"AYANEO.*AIR", "ayaneo-air", "AYANEO AIR"), (r"AYANEO 3\b", "ayaneo-3", "AYANEO 3"), (r"AYANEO 2", "ayaneo-2", "AYANEO 2"), (r"AYA ?NEO.*(NEO|FOUNDER|2021)", "ayaneo-neo", "AYANEO"),
@@ -88,7 +89,7 @@ def _keep_awake(on):
 
 def _handheld_art(dmi=None):
     if dmi is None:
-        dmi = " ".join(_read(f"/sys/class/dmi/id/{k}").strip() for k in ("sys_vendor", "product_name", "product_family"))
+        dmi = " ".join(_read(f"/sys/class/dmi/id/{k}").strip() for k in ("sys_vendor", "product_name", "product_family", "board_name"))
     name, _ = next(((f, t) for rx, f, t in HANDHELD_ART if re.search(rx, dmi, re.I)), ("", ""))
     svg = _read(os.path.join(PLUGIN_DIR, "handhelds", name + ".svg")) if name else ""
     if "<svg" not in svg:
@@ -272,6 +273,9 @@ def _read(path, default=""):
             return f.read().strip()
     except OSError:
         return default
+
+
+_INTEL_HOST = "GenuineIntel" in _read("/proc/cpuinfo")[:2000]   # Intel handheld (testing welcome); AMD hosts never enter that path
 
 
 def _json(path):
@@ -2666,6 +2670,12 @@ class Plugin:
                     "use your normal boot entry for the eGPU." if eac[0].startswith("running kernel") else
                     "Easy Anti-Cheat (Linux v2) was installed. EGPU Buddy is not compatible with it: EAC games will not start "
                     "with EGPU Buddy's driver and eGPU settings.")
+        # Intel handheld (Claw 8 EX AI+, Predator Atlas 8, ...): once, at the first eGPU seen on the bus, until Intel hosts are confirmed
+        if _INTEL_HOST and not d.get("intel_welcomed") and _egpu_on_bus():
+            d["intel_welcomed"] = 1; _save_settings(d)
+            _sh(["logger", "-t", "egpu-buddy", "Intel host: first eGPU connection, testing welcome shown"], 3)
+            return ("Welcome to EGPU Buddy on Intel! Intel handhelds are new here and still being tested. If anything does not "
+                    "work, please save a support report (Details > Support report) and share it on GitHub or Discord.")
         # root services leave a one-line notice here (e.g. the driver being built ahead of a staged SteamOS update)
         try: text = open("/run/nvegpu/notice").read().strip(); os.remove("/run/nvegpu/notice")
         except OSError: text = ""
@@ -3181,7 +3191,7 @@ class Plugin:
     async def get_handheld_art(self):
         """Outline of this handheld for the screen picker (handheld-controller-glyphs, MIT, in handhelds/), or "" for the
         generic one. Picked from the DMI names; recoloured to the menu's text colour, strokes 1 px at any size."""
-        dmi = " ".join(_read(f"/sys/class/dmi/id/{k}").strip() for k in ("sys_vendor", "product_name", "product_family"))
+        dmi = " ".join(_read(f"/sys/class/dmi/id/{k}").strip() for k in ("sys_vendor", "product_name", "product_family", "board_name"))
         svg = _handheld_art(dmi)
         return {"svg": svg, "name": next((t for rx, f, t in HANDHELD_ART if re.search(rx, dmi, re.I)), "") if svg else ""}
 

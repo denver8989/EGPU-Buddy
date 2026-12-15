@@ -84,6 +84,9 @@ IGPU_CARD=""
 for c in /sys/class/drm/card[0-9]*; do
   [ "$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)")" = amdgpu ] && { IGPU_CARD=$(basename "$c"); break; }
 done
+[ -n "$IGPU_CARD" ] || for c in /sys/class/drm/card[0-9]*; do   # Intel host: xe / i915 (no amdgpu card there)
+  case "$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)")" in xe|i915) IGPU_CARD=$(basename "$c"); break ;; esac
+done
 IGPU_CARD=${IGPU_CARD:-card1}
 # the eGPU's own card node (card0 on the Legion Go 2; not where the built-in GPU registered first)
 EGPU_CARD=$(read -r _b _ _c < <(/usr/local/sbin/egpu-detect 2>/dev/null) && echo "${_c:-}" || true); EGPU_CARD=${EGPU_CARD:-card0}

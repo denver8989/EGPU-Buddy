@@ -42,6 +42,7 @@ case "$want" in
     # switched off and the panel stayed lit (amdgpu ignores bl_power and keeps a minimum backlight at 0; Legion Go S +
     # RX 9070 XT report). Address the panel's own card by its PCI id there. NVIDIA installs: unchanged.
     MT="-M amdgpu"
+    [ "$(cat /sys/class/drm/$PC/device/vendor 2>/dev/null)" = 0x8086 ] && MT="-D pci:$(basename "$(readlink -f /sys/class/drm/$PC/device)")"   # Intel host
     [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] && MT="-D pci:$(basename "$(readlink -f /sys/class/drm/$PC/device)")"
     crtc_off() {
       local id crtc

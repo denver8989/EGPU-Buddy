@@ -144,7 +144,7 @@ if ! pgrep -U "$(id -u)" -x kwin_wayland >/dev/null 2>&1 && pgrep -U "$(id -u)" 
   status DO_NOT_UNPLUG 'Safe Detach does not support the X11 desktop yet; nothing was changed. Return to Gaming Mode and use Safe Detach there (it works), then unplug.'
   echo 'X11 desktop: Desktop Safe Detach not supported yet; use it from Game Mode' >&2; exit 1
 fi
-IGPU_CARD=$(drm_card_for 0x1002 || true)
+IGPU_CARD=$(drm_card_for 0x1002 || drm_card_for 0x8086 || true)   # 0x8086: Intel host (no AMD card there)
 GPU_CARD=$(drm_card_for 0x10de || true)
 [ -n "$IGPU_CARD" ] || fail 'Internal AMD display card is unavailable.'
 [ -n "$GPU_CARD" ] || fail 'NVIDIA eGPU display card is unavailable.'

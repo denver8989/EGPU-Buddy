@@ -866,6 +866,8 @@ kw=$(pgrep -U 1000 -x kwin_wayland | head -1)
 amd_nodes=$(for d in /sys/class/drm/card[0-9] /sys/class/drm/renderD*; do
   [ -e "$d" ] || continue
   [ "$(basename "$(readlink -f "$d/device/driver" 2>/dev/null || true)")" = amdgpu ] && basename "$d"
+  # Intel host (xe / i915 built-in GPU; never bound on an AMD host): the same crosstalk check
+  case "$(basename "$(readlink -f "$d/device/driver" 2>/dev/null || true)")" in xe|i915) basename "$d" ;; esac
 done)
 crosstalk=0
 if [ -n "$kw" ]; then

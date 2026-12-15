@@ -28,6 +28,8 @@
 # precedes setupPlasmaEnvironment()), so the check above depends on what the login manager passed. On Bazzite this script
 # left no trace at all while the desktop came up on both GPUs (KWin holding the AMD card next to the NVIDIA one: the
 # sluggish desktop, Legion Go 2 report on 0.7.178). Only startplasma sources this directory, so there it always runs.
+# Intel host (Intel built-in GPU, no AMD one): try Intel's Vulkan driver first; empty on every AMD machine
+_egpu_intel_icds=""; grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor && _egpu_intel_icds="/usr/share/vulkan/icd.d/intel_icd.x86_64.json /usr/share/vulkan/icd.d/intel_icd.json"
 _egpu_bz=0; grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release && _egpu_bz=1
 if [ "$_egpu_bz" = 0 ] && [ "${XDG_CURRENT_DESKTOP:-}" != "KDE" ] && [ "${XDG_SESSION_DESKTOP:-}" != "KDE" ]; then
   exit 0
@@ -151,7 +153,7 @@ _egpu_stage_desktop_kwin() {
       # refcount so the display modules cannot be unloaded and removal is refused.
       export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
       export __GLX_VENDOR_LIBRARY_NAME=mesa
-      for _dm_icd in /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/radeon_icd.x86_64.json \
+      for _dm_icd in $_egpu_intel_icds /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/radeon_icd.x86_64.json \
                      /usr/share/vulkan/icd.d/radeon_icd.i686.json; do
         [ -r "$_dm_icd" ] && { export VK_DRIVER_FILES="$_dm_icd" VK_ICD_FILENAMES="$_dm_icd"; break; }
       done
@@ -231,7 +233,7 @@ _egpu_stage_desktop_kwin() {
       export KWIN_RENDER_NODES="$(_egpu_render_for_card "$_ab_card")"   # KWin 6.7: never open the NVIDIA render node on the iGPU session
       export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
       export __GLX_VENDOR_LIBRARY_NAME=mesa
-      for _ab_icd in /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/radeon_icd.x86_64.json /usr/share/vulkan/icd.d/radeon_icd.i686.json; do
+      for _ab_icd in $_egpu_intel_icds /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/radeon_icd.x86_64.json /usr/share/vulkan/icd.d/radeon_icd.i686.json; do
         [ -r "$_ab_icd" ] && { export VK_DRIVER_FILES="$_ab_icd" VK_ICD_FILENAMES="$_ab_icd"; break; }
       done
       unset PROTON_ENABLE_NVAPI DXVK_ENABLE_NVAPI PROTON_HIDE_NVIDIA_GPU

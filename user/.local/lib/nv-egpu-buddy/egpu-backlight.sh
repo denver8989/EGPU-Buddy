@@ -21,8 +21,9 @@ egpu_bl_state_file() {
 egpu_pick_backlight() {
   awk '
     /^amdgpu_bl/ { print; found = 1; exit }
+    /^intel_backlight/ { ib = $0 }   # Intel host (never present on AMD): over acpi_video*
     { cand[NR] = $0 }
-    END { if (!found && NR > 0) print cand[1] }
+    END { if (!found && ib != "") print ib; else if (!found && NR > 0) print cand[1] }
   '
 }
 

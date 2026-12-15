@@ -82,9 +82,10 @@ XORG=/etc/X11/xorg.conf.d/10-egpu-buddy-builtin-gpu.conf
 if { [ "$profile" = rog-ally ] || [ -n "$xgm" ]; } && [ -n "$igpu" ]; then
   IFS=':.' read -r _dom _bus _dev _fn <<<"$igpu"
   busid="PCI:$((16#$_bus))@$((16#$_dom)):$((16#$_dev)):$((16#$_fn))"
+  xdrv=amdgpu; [ "$(cat /sys/bus/pci/devices/$igpu/vendor 2>/dev/null)" = 0x8086 ] && xdrv=modesetting   # Intel host
   want=$(printf '%s\n' "# EGPU Buddy (egpu-hw-repair, ROG Ally / XG Mobile): the X11 desktop uses the built-in GPU, never the eGPU" \
     'Section "ServerFlags"' '    Option "AutoAddGPU" "false"' 'EndSection' \
-    'Section "Device"' '    Identifier "EGPU Buddy built-in GPU"' '    Driver "amdgpu"' "    BusID \"$busid\"" 'EndSection' \
+    'Section "Device"' '    Identifier "EGPU Buddy built-in GPU"' "    Driver \"$xdrv\"" "    BusID \"$busid\"" 'EndSection' \
     'Section "Screen"' '    Identifier "EGPU Buddy screen"' '    Device "EGPU Buddy built-in GPU"' '    Option "NoOutputInitialSize" "1920 1080"' 'EndSection' \
     'Section "ServerLayout"' '    Identifier "EGPU Buddy layout"' '    Screen "EGPU Buddy screen"' 'EndSection')
   if [ "$(cat "$XORG" 2>/dev/null)" != "$want" ]; then

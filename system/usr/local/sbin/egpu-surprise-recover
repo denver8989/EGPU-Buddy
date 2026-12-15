@@ -120,6 +120,8 @@ if [ "$GM" = 1 ]; then
   log "Game Mode: desktop routing not applied; stray display variables cleared"
 else
 igpu=$(for c in /sys/class/drm/card[0-9]; do [ "$(cat $c/device/vendor 2>/dev/null)" = 0x1002 ] && basename $c && break; done)
+# Intel host (no AMD card at all): the built-in Intel GPU, never 0x8086 on an AMD host's card list
+INTEL_HOST=0; [ -n "$igpu" ] || { igpu=$(for c in /sys/class/drm/card[0-9]; do [ "$(cat $c/device/vendor 2>/dev/null)" = 0x8086 ] && basename $c && break; done); [ -n "$igpu" ] && INTEL_HOST=1; }
 # same as the planned detach: the NVIDIA Vulkan ICD is gone with the card, so the pin to it must go too
 runuser -u deck -- env $RUNENV systemctl --user unset-environment VK_DRIVER_FILES VK_ICD_FILENAMES >/dev/null 2>&1
 # Build the iGPU Vulkan ICD list from what is ACTUALLY on disk. This used to be the hardcoded path
@@ -131,6 +133,7 @@ runuser -u deck -- env $RUNENV systemctl --user unset-environment VK_DRIVER_FILE
 # Both architectures are listed, because 32-bit titles need the i686 one.
 _icd=$(ls -1 /usr/share/vulkan/icd.d/radeon_icd.*.json /usr/share/vulkan/icd.d/radeon_icd.json 2>/dev/null | paste -sd: -)
 [ -n "$_icd" ] || _icd=$(ls -1 /usr/share/vulkan/icd.d/*.json 2>/dev/null | grep -v nvidia | paste -sd: -)
+[ "$INTEL_HOST" = 1 ] && _icd=$(ls -1 /usr/share/vulkan/icd.d/intel_icd.*.json /usr/share/vulkan/icd.d/intel_icd.json 2>/dev/null | paste -sd: -)
 runuser -u deck -- env $RUNENV systemctl --user set-environment \
   "KWIN_DRM_DEVICES=/dev/dri/${igpu:-card1}" \
   "KWIN_RENDER_NODES=/dev/dri/$(ls /sys/class/drm/${igpu:-card1}/device/drm 2>/dev/null | grep -m1 renderD)" \
