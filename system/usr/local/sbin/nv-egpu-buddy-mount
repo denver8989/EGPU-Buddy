@@ -339,7 +339,11 @@ compute_attach_once() {
 
   priv load-nvidia >/dev/null 2>&1 || return 1
   [ -L "$GDEV/driver" ] || priv bind-nvidia >/dev/null 2>&1 || return 1
-  priv set-cpu-performance >/dev/null 2>&1 || true
+  # Intel host with ClawDeck: ClawDeck owns the CPU's governor / energy mode (its profiles, Autotune); leave them alone
+  if grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor &&
+     [ -d /home/deck/homebrew/plugins/ClawDeck ]; then :; else
+    priv set-cpu-performance >/dev/null 2>&1 || true
+  fi
   sleep 1
   nvidia_visible
 }

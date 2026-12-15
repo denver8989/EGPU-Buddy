@@ -90,8 +90,10 @@ log() {
 RADEON_ICDS=$(for _f in /usr/share/vulkan/icd.d/radeon_icd.x86_64.json /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/radeon_icd.i686.json; do [ -e "$_f" ] && printf '%s:' "$_f"; done; true)
 RADEON_ICDS=${RADEON_ICDS%:}; RADEON_ICDS=${RADEON_ICDS:-/usr/share/vulkan/icd.d/radeon_icd.json}
 # Intel host (Intel built-in GPU, no AMD one): the built-in GPU's Vulkan driver is Intel's, not radeon
+INTEL_HOST=0
 if grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor; then
-  _i=$(ls -1 /usr/share/vulkan/icd.d/intel_icd.x86_64.json /usr/share/vulkan/icd.d/intel_icd.json /usr/share/vulkan/icd.d/intel_icd.i686.json 2>/dev/null | paste -sd: -)
+  INTEL_HOST=1
+  _i=$(ls -1 /usr/share/vulkan/icd.d/intel_icd.x86_64.json /usr/share/vulkan/icd.d/intel_icd.json /usr/share/vulkan/icd.d/intel_icd.i686.json 2>/dev/null | paste -sd: - || true)
   [ -n "$_i" ] && RADEON_ICDS=$_i
 fi
 
@@ -708,6 +710,7 @@ if [ "$detach_mode" = 0 ] && [ -n "$egpu_card" ] && [ -n "$igpu_card" ] && [ -z 
   # GPU like the compositor: drawn on the eGPU it reached gamescope unsynchronised (black, flickering on cursor moves).
   export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json
   export PROTON_ENABLE_NVAPI=1
+  [ "$INTEL_HOST" = 1 ] && export CLAWDECK_XMX=0   # Intel host: ClawDeck's per-game Intel XMX driver would pull games off the eGPU
   export NV_EGPU_GAMESCOPE_HANDHELD_GPU=1   # the shim keeps gamescope itself on the handheld GPU
   sudo -n /usr/local/sbin/nv-egpu-buddy-privileged panel-on >/dev/null 2>&1 || true
   rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/egpu-keep-connector"   # left by a gamescope that ended while it kept a screen
@@ -737,6 +740,7 @@ elif [ "$detach_mode" = 0 ] && [ -n "$egpu_card" ] && [ -n "$igpu_card" ] && { [
   export PROTON_ENABLE_NVAPI=1
   export DXVK_ENABLE_NVAPI=1
   export PROTON_HIDE_NVIDIA_GPU=0
+  [ "$INTEL_HOST" = 1 ] && export CLAWDECK_XMX=0   # Intel host: ClawDeck's per-game Intel XMX driver would pull games off the eGPU
   export NV_EGPU_GAMESCOPE_FORMAT_FILTER_ENABLE=${NV_EGPU_GAMESCOPE_FORMAT_FILTER_ENABLE:-1}
   if [ "$NV_EGPU_GAMESCOPE_FORMAT_FILTER_ENABLE" = "1" ]; then
     export NV_EGPU_GAMESCOPE_FORMAT_FILTER="$FORMAT_FILTER"

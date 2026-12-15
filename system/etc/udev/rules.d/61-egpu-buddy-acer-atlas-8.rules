@@ -1,0 +1,5 @@
+# SteamOS EGPU Buddy — Acer Predator Atlas 8 only (its controller, USB 0502:f901; does nothing on any other machine).
+# The Guide button, M1/M2 and the trigger-lock sliders report on hidraw channels; while nothing reads them the whole
+# controller freezes until sleep or reboot. InputPlumber reads them from 0.86; older systems get a reader per channel.
+# Same workaround as Bazzite PR #6125 (Apache-2.0, HikariKnight).
+ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0502", ATTRS{idProduct}=="f901", TAG+="systemd", ENV{SYSTEMD_WANTS}+="egpu-atlas8-antifreeze@%k.service"

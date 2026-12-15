@@ -3188,6 +3188,25 @@ class Plugin:
             return {"ok": False, "message": "Could not hold the sleep block."}
         return {"ok": True, "message": "Keep awake on: the machine does not sleep by itself." if enabled else "Keep awake off: Steam's sleep settings apply again."}
 
+    async def get_clawdeck_offer(self):
+        """Intel MSI Claw / Acer Predator Atlas 8 without ClawDeck (IHulkSmashI's Decky plugin: power, fans, VRR, XeSS):
+        offer its latest official GitHub release through Decky's own installer, with GitHub's checksum. Nothing bundled.
+        Intel hosts only; the AMD Claw A8 and every other machine get {}."""
+        dmi = " ".join(_read(f"/sys/class/dmi/id/{k}").strip() for k in ("sys_vendor", "product_name", "product_family", "board_name"))
+        if not _INTEL_HOST or not re.search(r"MS-1T|Claw|F900_PTG|Atlas 8", dmi, re.I) or _settings().get("clawdeck_dismissed") \
+           or os.path.isdir(f"{USER_HOME}/homebrew/plugins/ClawDeck"):
+            return {}
+        try:
+            r = json.loads(_get("https://api.github.com/repos/IHulkSmashI/ClawDeck/releases?per_page=1", 15))[0]
+            a = next(a for a in r["assets"] if a["name"] == "ClawDeck.zip" and str(a.get("digest", "")).startswith("sha256:"))
+        except Exception:  # noqa: BLE001  offline, rate limit, no checksum: no offer this time
+            return {}
+        return {"device": next((t for rx, f, t in HANDHELD_ART if re.search(rx, dmi, re.I)), "this handheld"),
+                "version": r["tag_name"].lstrip("v"), "url": a["browser_download_url"], "hash": a["digest"][7:]}
+
+    async def dismiss_clawdeck_offer(self):
+        d = _settings(); d["clawdeck_dismissed"] = 1; _save_settings(d); return {"ok": True}
+
     async def get_handheld_art(self):
         """Outline of this handheld for the screen picker (handheld-controller-glyphs, MIT, in handhelds/), or "" for the
         generic one. Picked from the DMI names; recoloured to the menu's text colour, strokes 1 px at any size."""

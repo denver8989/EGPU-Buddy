@@ -154,6 +154,14 @@ say where it came from.
 - [djanice1980/eGPU-Blackwell-Stability](https://github.com/djanice1980/eGPU-Blackwell-Stability) — Blackwell eGPU on a
   Strix Halo host (Flow Z13) with apnex's driver patches; it uses the card for render offload only and does not drive a
   display from it, which is why it never meets the display-path problems solved here.
+- [IHulkSmashI/ClawDeck](https://github.com/IHulkSmashI/ClawDeck) — the Decky plugin for Intel MSI Claw and Acer
+  Predator Atlas 8 handhelds (power, fans, VRR, buttons, XeSS on XMX). On those handhelds EGPU Buddy offers to install its
+  official GitHub release through Decky's own installer; nothing of it is bundled. While a game runs on the eGPU, EGPU
+  Buddy sets ClawDeck's own `CLAWDECK_XMX=0` switch so its Intel driver stays out of that game.
+- [ublue-os/bazzite](https://github.com/ublue-os/bazzite) PR #6125 (Apache-2.0, HikariKnight) and
+  [ShadowBlip/InputPlumber](https://github.com/ShadowBlip/InputPlumber) — the Acer Predator Atlas 8 controller freeze and
+  its workaround (read the controller's extra hidraw channels). EGPU Buddy's version runs only on systems whose
+  InputPlumber does not know the Atlas 8 yet (before 0.86); board IDs for both handhelds come from InputPlumber's configs.
 
 ## Everything else this leans on
 

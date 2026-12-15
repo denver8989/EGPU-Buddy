@@ -1,0 +1,8 @@
+[Unit]
+Description=EGPU Buddy: Acer Predator Atlas 8 extra buttons do not freeze the controller (%i)
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/egpu-atlas8-antifreeze %i

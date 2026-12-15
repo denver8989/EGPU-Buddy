@@ -530,6 +530,24 @@ const maybeOfferSteamUi = async () => {
   }
 };
 
+// Intel MSI Claw / Acer Predator Atlas 8 without ClawDeck: offered once per plugin load (Not now = never again), from
+// ClawDeck's official GitHub release through Decky's own installer with GitHub's checksum. The backend decides (Intel only).
+const getClawdeckOffer = callable<[], { device?: string; version?: string; url?: string; hash?: string }>("get_clawdeck_offer");
+const dismissClawdeckOffer = callable<[], Result>("dismiss_clawdeck_offer");
+let clawAsked = false;
+const maybeOfferClawdeck = async () => {
+  if (clawAsked || suiOpen || trialOpen) return;
+  clawAsked = true;
+  const o = await getClawdeckOffer();
+  const be = (window as any).DeckyBackend;
+  if (!o.url || !be?.call) return;
+  showModal(<ConfirmModal strTitle={`Install ClawDeck for the ${o.device}?`}
+    strDescription={`ClawDeck (by IHulkSmashI) adds what Linux lacks on this handheld: power profiles and TDP, fans, the VRR range, the extra buttons and XeSS on Intel's XMX cores. It works alongside EGPU Buddy: while a game runs on the eGPU, EGPU Buddy keeps ClawDeck's Intel graphics driver out of that game. Version ${o.version} is downloaded from ClawDeck's official GitHub page and checked; Decky asks you to confirm.`}
+    strOKButtonText="Install from GitHub" strCancelButtonText="Not now"
+    onOK={async () => { try { await be.call("utilities/install_plugin", o.url, "ClawDeck", o.version, o.hash, 0); } catch { toaster.toast({ title: appName(), body: "Could not start the ClawDeck install." }); } }}
+    onCancel={() => { dismissClawdeckOffer().catch(() => {}); }} />);
+};
+
 // ROG Ally / XG Mobile: the page (main, details, setup, NVIDIA settings) is kept for the plugin's lifetime, so a re-render
 // of the panel does not drop the user back on the main page. Set from the status (ally_xgm); elsewhere it always opens on main.
 // Setup > Games (every option OFF by default): each GPU keeps its own shaders / game settings, shader list, own QAM tab
@@ -1562,6 +1580,7 @@ export default definePlugin(() => {
     try { await maybeShowTrial(); } catch { /* backend not up yet */ }
     try { await maybeOfferScreen(); } catch { /* backend not up yet */ }
     try { await maybeOfferSteamUi(); } catch { /* backend not up yet */ }
+    try { await maybeOfferClawdeck(); } catch { /* backend not up yet */ }
     try { await awakeCheck(); } catch { /* backend not up yet */ }
     try { if (tabPref.on && tabPref.egpuOnly) await tabSync(); } catch { /* backend not up yet */ }
     try { const ch = await gameResSync(); for (const [id, res] of Object.entries(ch)) (window as any).SteamClient?.Apps?.SetAppResolutionOverride(Number(id), res); } catch { /* backend not up yet */ } }, 5000);

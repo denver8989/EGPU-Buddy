@@ -2957,6 +2957,26 @@ const maybeOfferSteamUi = async () => {
         DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: "Steam menu fix: restart Game Mode?", strDescription: "The Steam menu fix for Big Art mode is on, but Steam was started without it (after an update or a new attach). Restarting Game Mode applies it.", strOKButtonText: "Restart Game Mode", strCancelButtonText: "Later", onOK: async () => { suiOpen = false; const g = await restartGamemode(); toaster.toast({ title: appName(), body: g.message }); }, onCancel: () => { suiOpen = false; } }));
     }
 };
+// Intel MSI Claw / Acer Predator Atlas 8 without ClawDeck: offered once per plugin load (Not now = never again), from
+// ClawDeck's official GitHub release through Decky's own installer with GitHub's checksum. The backend decides (Intel only).
+const getClawdeckOffer = callable("get_clawdeck_offer");
+const dismissClawdeckOffer = callable("dismiss_clawdeck_offer");
+let clawAsked = false;
+const maybeOfferClawdeck = async () => {
+    if (clawAsked || suiOpen || trialOpen)
+        return;
+    clawAsked = true;
+    const o = await getClawdeckOffer();
+    const be = window.DeckyBackend;
+    if (!o.url || !be?.call)
+        return;
+    DFL.showModal(SP_JSX.jsx(DFL.ConfirmModal, { strTitle: `Install ClawDeck for the ${o.device}?`, strDescription: `ClawDeck (by IHulkSmashI) adds what Linux lacks on this handheld: power profiles and TDP, fans, the VRR range, the extra buttons and XeSS on Intel's XMX cores. It works alongside EGPU Buddy: while a game runs on the eGPU, EGPU Buddy keeps ClawDeck's Intel graphics driver out of that game. Version ${o.version} is downloaded from ClawDeck's official GitHub page and checked; Decky asks you to confirm.`, strOKButtonText: "Install from GitHub", strCancelButtonText: "Not now", onOK: async () => { try {
+            await be.call("utilities/install_plugin", o.url, "ClawDeck", o.version, o.hash, 0);
+        }
+        catch {
+            toaster.toast({ title: appName(), body: "Could not start the ClawDeck install." });
+        } }, onCancel: () => { dismissClawdeckOffer().catch(() => { }); } }));
+};
 const getGpuKeep = callable("get_gpu_keep");
 const setGpuKeep = callable("set_gpu_keep");
 const getShaders = callable("get_shaders");
@@ -3499,6 +3519,10 @@ var index = definePlugin(() => {
         catch { /* backend not up yet */ }
         try {
             await maybeOfferSteamUi();
+        }
+        catch { /* backend not up yet */ }
+        try {
+            await maybeOfferClawdeck();
         }
         catch { /* backend not up yet */ }
         try {
