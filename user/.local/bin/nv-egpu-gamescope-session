@@ -363,7 +363,7 @@ wait_for_egpu_native_ready() {
   if ! lspci -Dn 2>/dev/null | grep -qE '0300: 10de:'; then
     # no eGPU on the bus: drop attach-time routing left in the user manager (would pin the next desktop login to a missing card)
     systemctl --user unset-environment KWIN_DRM_DEVICES KWIN_RENDER_NODES VK_DRIVER_FILES VK_ICD_FILENAMES \
-      __EGL_VENDOR_LIBRARY_FILENAMES __GLX_VENDOR_LIBRARY_NAME OUTPUT_CONNECTOR >/dev/null 2>&1 || true
+      __EGL_VENDOR_LIBRARY_FILENAMES __GLX_VENDOR_LIBRARY_NAME OUTPUT_CONNECTOR CLAWDECK_XMX >/dev/null 2>&1 || true
   fi
   return 1
 }

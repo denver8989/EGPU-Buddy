@@ -2,7 +2,7 @@
 
 - New: EGPU Buddy now finds the Intel graphics built into these handhelds wherever it only looked for AMD's (Safe Detach, cable-pull recovery, turning the handheld screen off, the backlight, Vulkan for Game Mode and the desktop). (Intel handhelds only; every AMD machine unchanged.)
 - New: a one-time welcome at the first eGPU connection on an Intel handheld: Intel support is being tested, a support report helps. (Intel handhelds only.)
-- New: on an Intel MSI Claw or Predator Atlas 8 without ClawDeck, EGPU Buddy offers to install it from ClawDeck's official GitHub page. Games on the eGPU stay on the eGPU with ClawDeck installed, and EGPU Buddy leaves the CPU power mode to ClawDeck. (Intel handhelds only.)
+- New: on an Intel MSI Claw or Predator Atlas 8 without ClawDeck, EGPU Buddy offers to install it from ClawDeck's official GitHub page. While the eGPU renders (Game Mode or desktop), ClawDeck's Intel XMX driver stays out of games automatically, and comes back after a detach; a game where XMX was switched on by hand in ClawDeck still uses it. EGPU Buddy leaves the CPU power mode to ClawDeck. (Intel handhelds only.)
 - Fixed: on the Predator Atlas 8, the Guide, M1/M2 buttons and the trigger-lock sliders could freeze the whole controller until sleep. (Atlas 8 on systems whose InputPlumber is older than 0.86; Bazzite and newer systems unchanged.)
 
 0.7.317 — NVIDIA eGPUs: full 16 GB graphics memory window on every plug-in; no more restart loop when booting with the eGPU connected; no more black monitor after switching to the eGPU desktop.

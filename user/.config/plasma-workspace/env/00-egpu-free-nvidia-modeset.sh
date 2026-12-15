@@ -296,6 +296,7 @@ _egpu_stage_desktop_kwin() {
     esac
     export VK_DRIVER_FILES="$_egpu_nv_icd" VK_ICD_FILENAMES="$_egpu_nv_icd"
     export PROTON_ENABLE_NVAPI=1 DXVK_ENABLE_NVAPI=1 PROTON_HIDE_NVIDIA_GPU=0
+    [ -z "$_egpu_intel_icds" ] || export CLAWDECK_XMX=0   # ClawDeck: Intel XMX driver off while games render on the eGPU (Intel host only)
     [ -n "${XDG_RUNTIME_DIR:-}" ] && printf '%s\n' "$_hh_pref" > "$XDG_RUNTIME_DIR/egpu-desktop-handheld" 2>/dev/null
     _egpu_emlog "Plasma pre-compositor: screen picked = $_hh_pref (handheld) -> KWIN_DRM_DEVICES=$KWIN_DRM_DEVICES, games on the eGPU (Vulkan $_egpu_nv_icd)"
     return 0
@@ -328,6 +329,7 @@ _egpu_stage_desktop_kwin() {
   export PROTON_ENABLE_NVAPI=1
   export DXVK_ENABLE_NVAPI=1
   export PROTON_HIDE_NVIDIA_GPU=0
+  [ -z "$_egpu_intel_icds" ] || export CLAWDECK_XMX=0   # ClawDeck: Intel XMX driver off while games render on the eGPU (Intel host only)
   export DXVK_HDR=0  # 2026-08-21 was re-enabling HDR on eGPU desktop -> gamescope HDR corruption (NVIDIA bug 5240452)
   unset __NV_PRIME_RENDER_OFFLOAD __VK_LAYER_NV_optimus DRI_PRIME
 

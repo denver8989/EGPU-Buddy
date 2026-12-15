@@ -680,6 +680,7 @@ relogin_session(){
       "VK_ICD_FILENAMES=$_icd" \
       "__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json" \
       "__GLX_VENDOR_LIBRARY_NAME=nvidia" 2>/dev/null || { log "set-environment failed"; return 1; }
+  if grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor; then runuser -u deck -- env $runenv systemctl --user set-environment CLAWDECK_XMX=0 2>/dev/null || true; fi   # ClawDeck: Intel XMX driver off while games render on the eGPU (Intel host only)
 
   # 2026-08-20 FULL SESSION CYCLE instead of a bare KWin service restart.
   # Restarting plasma-kwin_wayland.service only bounces the compositor: it does

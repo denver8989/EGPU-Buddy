@@ -411,6 +411,9 @@ EOF
     PROTON_HIDE_NVIDIA_GPU=0 \
     DXVK_HDR=1 \
     STEAM_DISPLAY_REFRESH_LIMITS=40,60 >/dev/null 2>&1 || true
+  if grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor; then   # ClawDeck: Intel XMX driver off while games render on the eGPU (Intel host only)
+    echo CLAWDECK_XMX=0 >> "$conf_file"; systemctl --user set-environment CLAWDECK_XMX=0 >/dev/null 2>&1 || true
+  fi
 }
 
 clear_gamescope_env() {
@@ -425,7 +428,7 @@ clear_gamescope_env() {
     __GLX_VENDOR_LIBRARY_NAME PROTON_ENABLE_NVAPI DXVK_ENABLE_NVAPI \
     PROTON_HIDE_NVIDIA_GPU DXVK_HDR STEAM_GAMESCOPE_FORCE_HDR_DEFAULT \
     STEAM_GAMESCOPE_FORCE_OUTPUT_TO_HDR10PQ_DEFAULT \
-    STEAM_DISPLAY_REFRESH_LIMITS >/dev/null 2>&1 || true
+    STEAM_DISPLAY_REFRESH_LIMITS CLAWDECK_XMX >/dev/null 2>&1 || true
   systemctl --user set-environment OUTPUT_CONNECTOR= >/dev/null 2>&1 || true
 }
 

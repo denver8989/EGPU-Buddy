@@ -46,6 +46,7 @@ if nvidia-smi -L 2>/dev/null | grep -q 'GPU '; then
     export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/nvidia_icd.json
     export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
     export __GLX_VENDOR_LIBRARY_NAME=nvidia
+    if grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor; then export CLAWDECK_XMX=0; fi   # ClawDeck: Intel XMX driver off while games render on the eGPU (Intel host only)
 fi
 # -cef-force-gpu: Big Picture / client UI is CEF; Steam had latched it to software rendering
 # (--disable-gpu + swiftshader = CPU-drawn UI = laggy BPM) after old GPU-process crashes.

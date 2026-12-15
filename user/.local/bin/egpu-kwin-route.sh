@@ -118,6 +118,7 @@ stage() {
     PROTON_ENABLE_NVAPI=1 \
     DXVK_ENABLE_NVAPI=1 \
     PROTON_HIDE_NVIDIA_GPU=0 >/dev/null 2>&1 || true
+  if grep -qs 0x8086 /sys/class/drm/card[0-9]*/device/vendor && ! grep -qs 0x1002 /sys/class/drm/card[0-9]*/device/vendor; then systemctl --user set-environment CLAWDECK_XMX=0 >/dev/null 2>&1 || true; fi   # ClawDeck: Intel XMX driver off while games render on the eGPU (Intel host only)
 
   log "staged NVIDIA-first KWin for connected=[$outputs] active=[${active_outputs:-none}] KWIN_DRM_DEVICES=$kwin_devices"
   printf 'KWIN_DRM_DEVICES=%s connected=%s active=%s renderer=%s\n' \

@@ -123,7 +123,7 @@ igpu=$(for c in /sys/class/drm/card[0-9]; do [ "$(cat $c/device/vendor 2>/dev/nu
 # Intel host (no AMD card at all): the built-in Intel GPU, never 0x8086 on an AMD host's card list
 INTEL_HOST=0; [ -n "$igpu" ] || { igpu=$(for c in /sys/class/drm/card[0-9]; do [ "$(cat $c/device/vendor 2>/dev/null)" = 0x8086 ] && basename $c && break; done); [ -n "$igpu" ] && INTEL_HOST=1; }
 # same as the planned detach: the NVIDIA Vulkan ICD is gone with the card, so the pin to it must go too
-runuser -u deck -- env $RUNENV systemctl --user unset-environment VK_DRIVER_FILES VK_ICD_FILENAMES >/dev/null 2>&1
+runuser -u deck -- env $RUNENV systemctl --user unset-environment VK_DRIVER_FILES VK_ICD_FILENAMES CLAWDECK_XMX >/dev/null 2>&1
 # Build the iGPU Vulkan ICD list from what is ACTUALLY on disk. This used to be the hardcoded path
 # /usr/share/vulkan/icd.d/radeon_icd.json, which does not exist on SteamOS - it ships
 # radeon_icd.x86_64.json and radeon_icd.i686.json - so every disconnect pointed Steam at a missing
