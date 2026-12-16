@@ -1,3 +1,7 @@
+0.7.320 — eGPU monitors wake from desktop screen-off with a picture.
+
+- Fixed: after the desktop turned an eGPU monitor off when idle, moving the mouse woke it to "no signal" and it fell back asleep; only replugging the cable brought the picture back. EGPU Buddy now does that replug in software a few seconds after the screen wakes. (NVIDIA eGPUs, desktop; Game Mode unchanged.)
+
 0.7.319 — Keep awake no longer keeps the screens on.
 
 - Fixed: with Keep awake on, the desktop never turned the monitor off when idle. Keep awake now blocks only sleep: screens turn off after the desktop's normal idle time and wake on mouse, keyboard or controller, and the eGPU stays on in the chosen display mode. Game Mode unchanged. (Every setup with Keep awake on.)

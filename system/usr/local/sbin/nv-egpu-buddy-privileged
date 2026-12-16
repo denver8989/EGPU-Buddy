@@ -916,6 +916,17 @@ json.dump(d,open(p,"w"))' /var/lib/nvegpu/touchpad.json "$_tp_k" "$_tp_v"
     sleep 1; s=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$6=="user" && $7 ~ /^tty/ {print $1; exit}')
     [ -n "$s" ] && loginctl activate "$s" 2>/dev/null || true
     ;;
+  dp-replug)
+    # The Acer X49 V (and likely other DP monitors) stays on "no signal" after a desktop screen-off on the eGPU: the
+    # card's link comes back but the monitor never locks on; only a cable replug recovered it. This is the software
+    # replug: the connector reads disconnected for a moment, then is detected again, so KWin sets it up from scratch.
+    # NVIDIA connectors only (egpu-wake-guard, 0.7.320).
+    [ "$#" -eq 1 ] || die "dp-replug takes a connector (cardN-DP-M)"
+    [[ "$1" =~ ^card[0-9]+-(DP|HDMI-A)-[0-9]+$ ]] || die "bad connector: $1"
+    c=/sys/class/drm/$1; [ "$(cat "/sys/class/drm/${1%%-*}/device/vendor" 2>/dev/null)" = 0x10de ] || die "not an NVIDIA connector: $1"
+    [ "$(cat "$c/status" 2>/dev/null)" = connected ] || die "not connected: $1"
+    echo off > "$c/status"; sleep 2; echo detect > "$c/status"
+    ;;
   emergency-console)
     # eGPU yank lifeboat: switch the foreground VT to tty3 (fbcon deferred-takeover fires on
     # first visible output -> console appears on the AMD/eDP panel, untouched by the dead eGPU).
