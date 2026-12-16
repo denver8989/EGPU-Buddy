@@ -32,6 +32,15 @@ def nvidia_connectors():
     return out
 
 def output_off(c): return read(c + "/enabled") == "disabled" or read(c + "/dpms") == "Off"
+def kwin_enabled(name):
+    """KWin's own view of an output (on in its configuration, even while the screen sleeps). Unknown -> False (no replug)."""
+    try:
+        import json
+        o = json.loads(subprocess.run(["kscreen-doctor", "-j"], capture_output=True, text=True, timeout=10).stdout)["outputs"]
+        return any(x.get("name") == name and x.get("enabled") for x in o)
+    except Exception:
+        return False
+
 def slept(): return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()   # grows by the time spent asleep
 
 class Guard:
@@ -99,9 +108,14 @@ class Guard:
         if now < self.quiet_until: self.dark.clear(); self.replug_at.clear(); return
         for c in cons:
             if output_off(c):
-                self.dark.setdefault(c, now); self.replug_at.pop(c, None)
+                # a screen KWin itself has switched off (a screen switch in the app, the TV rule, display settings) is
+                # off on purpose; only a screen KWin still counts as on is asleep (the TV was replugged after a switch to
+                # it and stayed dark, 2026-12-16)
+                if c not in self.dark: self.dark[c] = now if kwin_enabled(os.path.basename(c).split("-", 1)[1]) else None
+                self.replug_at.pop(c, None)
             elif c in self.dark:
                 since = self.dark.pop(c)
+                if since is None: continue
                 # KWin turns a screen back on only for user activity; this guard cannot read every input device (a
                 # Bluetooth keyboard and mouse were not readable, 2026-12-16), so the screen coming back is the wake signal
                 if now - since >= SCREEN_SLEEP: self.replug_at[c] = now + WAKE_SETTLE

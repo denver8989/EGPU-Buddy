@@ -1,3 +1,7 @@
+0.7.321 — Switching screens works again with the 0.7.320 wake fix.
+
+- Fixed: since 0.7.320, switching the desktop to another screen (for example to the TV in the app) could leave that screen dark: the wake fix took the switch for a monitor waking up and reconnected the screen. It now only acts on a screen that went to sleep while still in use. (NVIDIA eGPUs, desktop.)
+
 0.7.320 — eGPU monitors wake from desktop screen-off with a picture.
 
 - Fixed: after the desktop turned an eGPU monitor off when idle, moving the mouse woke it to "no signal" and it fell back asleep; only replugging the cable brought the picture back. EGPU Buddy now does that replug in software a few seconds after the screen wakes. (NVIDIA eGPUs, desktop; Game Mode unchanged.)
