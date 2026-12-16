@@ -467,3 +467,8 @@ Owner says “yeah use that” to v2 preview. Apply SAME spoken-reference Qwen +
 ## 2026-12-16 — 0.7.319 committed (59a8802), NOT released (awaiting owner OK)
 - Keep awake on the desktop = user script ~/.local/bin/egpu-keep-awake (kde-inhibit --power / gnome-session-inhibit, suspend only), replacing the logind idle block that kept screens on. Owner approved for every setup.
 - Owner machine: new keep-awake running live; powerdevilrc [AC][Display] TurnOffDisplayWhenIdle=false removed (the 615-era mitigation). Wake from idle screen-off on driver 620 is UNTESTED: if the eGPU monitor comes back with no signal, DP replug at the eGPU recovers; then restore the setting.
+
+## 2026-12-16 — 0.7.320 committed (d00fa36), NOT released (awaiting owner OK)
+- Root cause of "no signal after desktop idle screen-off" on the Acer X49 V (DP-8, driver 620): after DPMS off the monitor never locks on again; KWin/kernel/DDC all read on. Replug fixes. Software replug PROVEN live 2026-12-16: `echo off > /sys/class/drm/card0-DP-8/status; sleep 2; echo detect > …/status` -> KWin re-adds the output, picture back.
+- egpu-wake-guard: desktop_wake() replugs (priv dp-replug) 3 s after an NVIDIA connector comes back on after >= 20 s off while kwin_wayland runs; 35 s quiet window (KWin lit the LG TV DP-7 during the replug and it got replugged too before this). Input reading is NOT used: the guard can read only 11/33 input nodes here (BT keyboard/mouse not readable).
+- Owner machine: new guard + helper deployed locally; KDE idle screen-off ON again (powerdevilrc key deleted). Auto-recovery seen working once (14:06:56) before the quiet-window change; quiet-window version deployed, not yet re-tested live.
