@@ -925,7 +925,12 @@ json.dump(d,open(p,"w"))' /var/lib/nvegpu/touchpad.json "$_tp_k" "$_tp_v"
     [[ "$1" =~ ^card[0-9]+-(DP|HDMI-A)-[0-9]+$ ]] || die "bad connector: $1"
     c=/sys/class/drm/$1; [ "$(cat "/sys/class/drm/${1%%-*}/device/vendor" 2>/dev/null)" = 0x10de ] || die "not an NVIDIA connector: $1"
     [ "$(cat "$c/status" 2>/dev/null)" = connected ] || die "not connected: $1"
-    echo off > "$c/status"; sleep 2; echo detect > "$c/status"
+    # The kernel announces "detect" only at its next 10 s output poll: 12 s without a signal, and the X49 falls back
+    # asleep within that (2026-12-24). So announce the change ourselves; KWin then lights the screen at once.
+    trap 'echo detect > "$c/status"' EXIT
+    echo off > "$c/status"; sleep 1; echo detect > "$c/status"
+    trap - EXIT
+    echo change > "/sys/class/drm/${1%%-*}/uevent"
     ;;
   emergency-console)
     # eGPU yank lifeboat: switch the foreground VT to tty3 (fbcon deferred-takeover fires on

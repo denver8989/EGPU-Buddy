@@ -73,6 +73,12 @@ case "${1:-show}" in
     ;;
   unpin)
     d=$(dm_dir) || exit 0
+    # CachyOS: until gamescope-session-cachyos 1.1.6-3 the session switch was written to /etc/plasmalogin.conf, which outranks
+    # the .conf.d directory. The new one writes zz-steamos-autologin.conf there and leaves the old file behind: every login
+    # then follows that stale choice. Set aside (kept as .egpu-buddy-stale) only when the new file exists and is newer.
+    if [ "$d" = /etc/plasmalogin.conf.d ] && grep -qs '^ID=cachyos' /etc/os-release && [ "$d/zz-steamos-autologin.conf" -nt /etc/plasmalogin.conf ] &&
+       grep -qs '^Session=' /etc/plasmalogin.conf; then
+      mv -f /etc/plasmalogin.conf /etc/plasmalogin.conf.egpu-buddy-stale; fi
     old_drop "$d"; rm -f "$d/$DROP"; echo "unpinned (system default restored in $d)"
     ;;
   release-stale)

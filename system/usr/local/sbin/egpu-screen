@@ -387,6 +387,13 @@ def _kscreen_j():
     every few seconds from this watcher). ValueError without KDE, as for unreadable output."""
     if subprocess.run(["pgrep", "-x", "kwin_wayland"], stdout=subprocess.DEVNULL).returncode:
         raise ValueError("no KDE desktop")
+    # started at login before the desktop's environment reached systemd, this process has no WAYLAND_DISPLAY: every
+    # kscreen-doctor then aborted (no Qt platform) and the picked screen was never applied, so the TV and the monitor
+    # both came on (2026-12-26). Find KWin's socket ourselves; every later kscreen-doctor inherits it.
+    if not os.environ.get("WAYLAND_DISPLAY") and _reference_path():   # NVIDIA reference path only
+        run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        socks = sorted(os.path.basename(p) for p in glob.glob(run + "/wayland-[0-9]*") if not p.endswith(".lock"))
+        if socks: os.environ["WAYLAND_DISPLAY"] = socks[0]; os.environ.setdefault("XDG_RUNTIME_DIR", run)
     return json.loads(subprocess.run(["kscreen-doctor", "-j"], capture_output=True, text=True, timeout=10).stdout)
 
 

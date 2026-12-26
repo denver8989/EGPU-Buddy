@@ -1,6 +1,11 @@
-0.7.321 — Switching screens works again with the 0.7.320 wake fix.
+0.7.321 — Return to Gaming Mode works again on CachyOS; fixes for the 0.7.320 screen wake.
 
-- Fixed: since 0.7.320, switching the desktop to another screen (for example to the TV in the app) could leave that screen dark: the wake fix took the switch for a monitor waking up and reconnected the screen. It now only acts on a screen that went to sleep while still in use. (NVIDIA eGPUs, desktop.)
+- Fixed: after CachyOS's latest Game Mode session update, "Return to Gaming Mode" with the eGPU attached only restarted the desktop. (CachyOS, NVIDIA eGPUs.)
+- Fixed: since 0.7.320, switching the desktop to another screen (for example to the TV in the app) could leave that screen dark. (NVIDIA eGPUs, desktop.)
+- Fixed: since 0.7.320, an HDMI TV could come back with a scrambled picture after the desktop turned it off when idle. HDMI screens are now left alone. (NVIDIA eGPUs, desktop.)
+- Improved: a DisplayPort monitor that wakes to "no signal" gets its picture back in about 2 seconds instead of 12, so it no longer has time to fall asleep again. If yours still stays black after a long sleep, please send a support report. (NVIDIA eGPUs, desktop.)
+- Fixed: at login, the TV and the monitor could both come on instead of only the chosen screen, and the tray icon could be missing. (NVIDIA eGPUs on Legion Go, SteamOS / CachyOS.)
+- Fixed: updating from the desktop could leave a second copy of the app's background service restarting every few seconds. (NVIDIA eGPUs on Legion Go, SteamOS / CachyOS.)
 
 0.7.320 — eGPU monitors wake from desktop screen-off with a picture.
 

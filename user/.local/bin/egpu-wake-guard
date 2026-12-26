@@ -106,7 +106,9 @@ class Guard:
         # after a replug KWin moves the desktop to another screen and back (the LG TV lit for a moment, 2026-12-16):
         # those are not wakes
         if now < self.quiet_until: self.dark.clear(); self.replug_at.clear(); return
-        for c in cons:
+        # DisplayPort only: the replug is the fix for a DP monitor (Acer X49 V) that never locks on again; replugging an
+        # HDMI TV (LG on the AI BOX's HDMI 2.1) brought it back on its 60 Hz default with a scrambled picture (2026-12-26)
+        for c in (c for c in cons if "-DP-" in os.path.basename(c)):
             if output_off(c):
                 # a screen KWin itself has switched off (a screen switch in the app, the TV rule, display settings) is
                 # off on purpose; only a screen KWin still counts as on is asleep (the TV was replugged after a switch to
