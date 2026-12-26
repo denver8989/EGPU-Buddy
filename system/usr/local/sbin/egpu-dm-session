@@ -40,6 +40,19 @@ dm_dir(){
   install -d -m 0755 "$d"; printf '%s\n' "$d"
 }
 
+# CachyOS: until gamescope-session-cachyos 1.1.6-3 the session switch was written to /etc/plasmalogin.conf, which outranks the
+# .conf.d directory. The new package writes .conf.d/zz-steamos-autologin.conf and leaves the old file behind, so every login
+# followed that stale choice (Return to Gaming Mode or Switch to Desktop did nothing). Only its Session= line goes, moved to
+# the new file when that does not exist yet; User= / Relogin= stay (auto-login may depend on them).
+drop_stale_main(){
+  local m=/etc/plasmalogin.conf s
+  [ "$1" = /etc/plasmalogin.conf.d ] && grep -qs 'plasmalogin\.conf\.d/zz-steamos-autologin' /usr/lib/steamos/steam-set-session || return 0
+  [ ! -e $m ] && [ -f $m.egpu-buddy-stale ] && mv $m.egpu-buddy-stale $m   # 0.7.321 set the whole file aside
+  s=$(sed -n 's/^Session=//p' $m 2>/dev/null | tail -1); [ -n "$s" ] || return 0
+  [ -e "$1/zz-steamos-autologin.conf" ] || printf '[Autologin]\nSession=%s\n' "$s" > "$1/zz-steamos-autologin.conf"
+  sed -i '/^Session=/d' $m
+}
+
 session_file(){   # $1 = plasma|gamescope|bigpicture -> the .desktop this system really has
   local want n c
   case "$1" in
@@ -68,17 +81,13 @@ case "${1:-show}" in
   pin)
     d=$(dm_dir) || { echo "no login manager configuration directory found" >&2; exit 2; }
     f=$(session_file "${2:?pin needs plasma|gamescope|bigpicture}") || { echo "no session file for '$2' on this system" >&2; exit 3; }
+    drop_stale_main "$d"
     old_drop "$d"; printf '[Autologin]\nRelogin=true\nSession=%s\n' "$f" > "$d/$DROP"
     echo "pinned $f in $d"
     ;;
   unpin)
     d=$(dm_dir) || exit 0
-    # CachyOS: until gamescope-session-cachyos 1.1.6-3 the session switch was written to /etc/plasmalogin.conf, which outranks
-    # the .conf.d directory. The new one writes zz-steamos-autologin.conf there and leaves the old file behind: every login
-    # then follows that stale choice. Set aside (kept as .egpu-buddy-stale) only when the new file exists and is newer.
-    if [ "$d" = /etc/plasmalogin.conf.d ] && grep -qs '^ID=cachyos' /etc/os-release && [ "$d/zz-steamos-autologin.conf" -nt /etc/plasmalogin.conf ] &&
-       grep -qs '^Session=' /etc/plasmalogin.conf; then
-      mv -f /etc/plasmalogin.conf /etc/plasmalogin.conf.egpu-buddy-stale; fi
+    drop_stale_main "$d"
     old_drop "$d"; rm -f "$d/$DROP"; echo "unpinned (system default restored in $d)"
     ;;
   release-stale)
@@ -148,6 +157,7 @@ case "${1:-show}" in
   migrate)
     # an update moves a pin left under the earlier name to the current one (run by install.sh)
     d=$(dm_dir) || exit 0
+    drop_stale_main "$d"
     [ "$DROP" = zzs-egpu-buddy-session.conf ] && [ -f "$d/zzz-egpu-buddy-session.conf" ] && [ ! -f "$d/$DROP" ] &&
       mv -f "$d/zzz-egpu-buddy-session.conf" "$d/$DROP" && echo "pin moved to $DROP"
     exit 0

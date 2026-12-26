@@ -4,6 +4,12 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-26 — 0.7.322: CachyOS session switch for every eGPU (owner: "needs to be fixed for all users affected")
+- egpu-buddy-return-to-game.sh: any vendor, plasmalogin or sddm, when CachyOS's steam-set-session exists; pin released only when zz-steamos-autologin.conf asks gamescope and is NEWER than our pin (CachyOS writes gamescope there at every desktop login by default, so "asks gamescope" alone would break attach relogins).
+- egpu-dm-session drop_stale_main (pin/unpin/migrate): removes only Session= from a leftover /etc/plasmalogin.conf, keeps User=/Relogin=; restores the file 0.7.321 moved aside.
+- Stand-in tested only; no AMD/Intel or sddm CachyOS machine has confirmed it.
+- Open: leaving Game Mode with the eGPU attached starts egpu-hotplug-mount + egpu-gamemode-switch (gamescope-session.target restart while the desktop starts, waits ~2 min; seen 09:16:35, desktop came up fine).
+
 ## 2026-12-26 — 0.7.321 (owner OK: "yes we need to release an update so long as you already resolved the issues")
 - CachyOS gamescope-session-cachyos 1.1.6-3 moved the session switch from /etc/plasmalogin.conf to /etc/plasmalogin.conf.d/zz-steamos-autologin.conf: our zzz- pin and the stale main file outranked it. Fixed in egpu-buddy-return-to-game.sh + egpu-dm-session unpin. Owner's live switch to Game Mode worked and the hook fired, but the pin had been removed by hand before it: the switch WITH the pin in place is stand-in tested only.
 - Wake guard: DisplayPort only (its replug scrambled the LG TV on native HDMI until a reboot; cause in the driver's HDMI re-link unknown); dp-replug announces the change itself (12 s -> 2 s gap). Owner: monitor wakes worked; a long sleep (30+ min) is not confirmed.

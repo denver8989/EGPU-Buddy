@@ -1,3 +1,7 @@
+0.7.322 — Switching between Gaming Mode and the desktop on CachyOS: fixed for every eGPU.
+
+- Fixed: after CachyOS's latest Game Mode session update, "Return to Gaming Mode" could just restart the desktop, or "Switch to Desktop" could come back to Game Mode. 0.7.321 covered only some NVIDIA setups; this covers NVIDIA, AMD and Intel eGPUs. (CachyOS; SteamOS and Bazzite unchanged.)
+
 0.7.321 — Return to Gaming Mode works again on CachyOS; fixes for the 0.7.320 screen wake.
 
 - Fixed: after CachyOS's latest Game Mode session update, "Return to Gaming Mode" with the eGPU attached only restarted the desktop. (CachyOS, NVIDIA eGPUs.)
