@@ -292,7 +292,7 @@ otherwise in the terminal). Developers can instead clone the repository and use 
 
 ### What it needs on the machine
 
-Beyond systemd, udev and `pciutils`, the scripts call `setpci`, `modetest` (libdrm), `fuser` (psmisc), `jq`, `xxd`,
+Beyond systemd, udev and `pciutils`, the scripts call `setpci`, `modetest` (`drm-utils` on Bazzite, `libdrm` on Arch-based systems), `fuser` (psmisc), `jq`, `xxd`,
 `perl`, `python3`, `qdbus6`, `kscreen-doctor`, `xprop`, `boltctl` and `nvidia-smi`; the installer warns about any
 that are missing. The desktop app wants `python-gobject` with GTK 4 and WebKitGTK 6.0 for its window and falls back
 to your browser without them. Nothing else is required and no other project is referenced: if you run something of
