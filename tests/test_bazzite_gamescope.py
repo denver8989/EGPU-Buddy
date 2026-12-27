@@ -1,0 +1,143 @@
+"""Isolated gamescope-session-plus hook and installer fragments. No real GPU or sudo."""
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOK = ROOT / "packaging/bazzite/egpu-amd-session-env"
+CLIENTS = Path(".config/gamescope-session-plus/sessions.d")
+HK = Path(".local/lib/nv-egpu-buddy/bazzite-session-env")
+
+
+class Session(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.env = dict(PATH="/usr/bin:/bin", HOME=tmp.name, USER_HOME=tmp.name,
+                        XDG_RUNTIME_DIR=tmp.name, ROOT=str(ROOT), AS_ROOT="0")
+        self.write("etc/os-release", "ID=bazzite")
+        self.write("etc/nv-egpu-buddy/gpu-vendor", "amd")
+        self.write("sys/class/drm/card12-eDP-2/status", "connected")
+        self.write("sys/class/drm/card12-DP-2/status", "connected")
+        self.write("dev/dri/card12", "")
+        self.script = re.sub(r"/(?:etc|tmp|run|var|dev/dri|sys)/",
+                             lambda m: tmp.name + m[0], HOOK.read_text())
+
+    def write(self, name, value):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(value + "\n")
+
+    def dock(self, card="card7", vendor="0x1002", device="0x7590", port="DP-8"):
+        self.write("dev/dri/" + card, "")
+        for key, value in [("removable", "removable"), ("vendor", vendor), ("device", device)]:
+            self.write(f"sys/class/drm/{card}/device/{key}", value)
+        self.write(f"sys/class/drm/{card}-{port}/status", "connected")
+
+    def shell(self, script, **env):
+        return subprocess.check_output(["bash", "-eu", "-c", script], text=True,
+                                       env=self.env | env, timeout=4).strip()
+
+    def route(self, **env):
+        # Child process sees only exported values, as Gamescope would.
+        return self.shell("set -a\n" + self.script + """
+set +a
+bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
+""", **env)
+
+    def test_attach_and_loss(self):
+        self.assertEqual(self.route(), "|")
+        self.dock()
+        self.assertEqual(self.route(), "1002:7590|DP-8,eDP-2")
+        self.write("sys/class/drm/card7-DP-8/status", "disconnected")
+        self.assertEqual(self.route(), "|")
+        self.dock(card="card14", vendor="0x8086", device="0x56a0", port="HDMI-A-3")
+        self.assertEqual(self.route(), "8086:56a0|HDMI-A-3,eDP-2")
+
+    def test_missing_node_or_panel(self):
+        self.dock()
+        (self.root / "dev/dri/card7").unlink()
+        self.assertEqual(self.route(), "|")
+        self.dock()
+        self.write("sys/class/drm/card12-eDP-2/status", "disconnected")
+        self.assertEqual(self.route(), "|")
+
+    def test_detach_while_present(self):
+        self.dock()
+        for marker in ["egpu-detach-mode", "run/nvegpu/gm-detach-pending"]:
+            self.write(marker, "")
+            self.assertEqual(self.route(VULKAN_ADAPTER="1002:7590", OUTPUT_CONNECTOR="DP-8"), "|")
+            (self.root / marker).unlink()
+            self.assertEqual(self.route(), "1002:7590|DP-8,eDP-2")
+
+    def test_preferences(self):
+        self.dock()
+        self.write("sys/class/drm/card7-HDMI-A-2/status", "connected")
+        self.assertEqual(self.route(VULKAN_ADAPTER="1002:15bf"), "1002:15bf|")
+        self.assertEqual(self.route(OUTPUT_CONNECTOR="DP-2"), "|DP-2")
+        self.write("var/lib/nvegpu/game-screen", "HDMI-A-2")
+        self.assertEqual(self.route(), "1002:7590|HDMI-A-2,eDP-2")
+        self.write("var/lib/nvegpu/game-screen", "eDP-2")
+        self.assertEqual(self.route(), "|eDP-2")
+
+    def test_fallbacks(self):
+        self.dock(vendor="0x10de")
+        self.assertEqual(self.route(), "|")
+        self.dock()
+        self.write("sys/class/drm/card7/device/removable", "fixed")
+        self.assertEqual(self.route(), "|")
+        self.dock()
+        self.write("tmp/chimeraos-short-session-tracker", "1\n2\n3\n4")
+        self.assertEqual(self.route(), "|")
+        self.write("tmp/chimeraos-short-session-tracker", "1")
+        self.assertEqual(self.route(), "1002:7590|DP-8,eDP-2")
+        self.dock(card="card8")
+        self.assertEqual(self.route(), "|")
+
+    def test_platform(self):
+        self.dock()
+        for system, vendor in [("bazzite", "nvidia"), ("steamos", "amd"), ("cachyos", "amd")]:
+            self.write("etc/os-release", "ID=" + system)
+            self.write("etc/nv-egpu-buddy/gpu-vendor", vendor)
+            self.assertEqual(self.route(), "|")
+
+    def test_session_files(self):
+        src = (ROOT / "install.sh").read_text()
+        block = src.split("# Bazzite AMD / Intel session integration", 1)[1].split("\n", 1)[1]
+        block = block.split("\nfi\n", 1)[0] + "\nfi\n"
+        script = 'umkdir(){ mkdir -p "$@"; }; uown(){ :; }; want(){ [[ $1 == "$PART" ]]; };\n' + block
+        for bz, vendor, part in [("0", "amd", "session"), ("1", "nvidia", "session"), ("1", "amd", "core")]:
+            self.shell(script, IS_BAZZITE=bz, GPU_VENDOR=vendor, PART=part)
+            self.assertFalse((self.root / HK).exists())
+        self.write(CLIENTS / "ogui-steam", "# personal")
+        script = 'runuser(){ [[ $1 == -u && $2 == fixture && $3 == -- ]] || exit 1; shift 3; "$@"; };\n' + script
+        for mode in ("0", "1"):
+            msg = self.shell(script, IS_BAZZITE="1", GPU_VENDOR="amd", PART="session",
+                             AS_ROOT=mode, USER_NAME="fixture")
+            self.assertIn("your own file", msg)
+            self.assertEqual((self.root / HK).read_bytes(), HOOK.read_bytes())
+            self.assertIn(str(HK), (self.root / CLIENTS / "steam").read_text())
+        cleanup = (ROOT / "uninstall.sh").read_text().split("# Bazzite: the Game Mode hook", 1)[1]
+        fragment = "\n".join(cleanup.splitlines()[1:4])
+        self.assertIn(str(HK), fragment)
+        # Reject any removal outside the simulated home if upstream changes the fragment.
+        self.shell("""
+rm() {
+    [[ $1 == -f ]] || exit 1
+    shift
+    for target in "$@"; do
+        [[ $target == "$USER_HOME/"* && $target != *'/../'* ]] || exit 1
+        [[ ! -f $target ]] || unlink "$target"
+    done
+}
+""" + fragment)
+        self.assertFalse((self.root / HK).exists())
+        self.assertFalse((self.root / CLIENTS / "steam").exists())
+        self.assertEqual((self.root / CLIENTS / "ogui-steam").read_text(), "# personal\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

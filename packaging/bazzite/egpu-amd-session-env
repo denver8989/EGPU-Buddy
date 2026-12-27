@@ -1,0 +1,50 @@
+# Sourced under set -a by gamescope-session-plus. Use the stock compositor.
+_egpu_bz_generic() {
+  grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release || return 0
+  [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] || return 0
+  local rt=${XDG_RUNTIME_DIR:-/run/user/$UID} card port panel="" pick="" vendor device adapter="" out="" name failures
+  # The session is restarted before Safe Detach removes the PCI device.
+  if [[ -e "$rt/egpu-detach-mode" || -e /run/nvegpu/gm-detach-pending ]]; then
+    unset VULKAN_ADAPTER OUTPUT_CONNECTOR
+    return 0
+  fi
+  # Leave explicit session preferences and repeated failed starts to Bazzite.
+  [[ -z ${VULKAN_ADAPTER:-} && -z ${OUTPUT_CONNECTOR:-} ]] || return 0
+  if [[ -f /tmp/chimeraos-short-session-tracker ]]; then
+    failures=$(timeout 1 wc -l /tmp/chimeraos-short-session-tracker 2>/dev/null) || return 0
+    [[ $failures =~ ^[[:space:]]*[0-3][[:space:]] ]] || return 0
+  fi
+  for port in /sys/class/drm/card[0-9]*-eDP-*; do
+    [[ -r $port/status && $(<"$port/status") == connected ]] || continue
+    [[ -z $panel ]] || return 0
+    panel=${port##*/}
+    panel=${panel#*-}
+  done
+  [[ -n $panel ]] || return 0
+  [[ ! -r /var/lib/nvegpu/game-screen ]] || pick=$(</var/lib/nvegpu/game-screen)
+  if [[ $pick == "$panel" ]]; then OUTPUT_CONNECTOR=$panel; return 0; fi
+  for card in /sys/class/drm/card[0-9]*; do
+    [[ ${card##*/} =~ ^card[0-9]+$ && -r /dev/dri/${card##*/} && -w /dev/dri/${card##*/} ]] || continue
+    [[ -r $card/device/removable && $(<"$card/device/removable") == removable ]] || continue
+    [[ -r $card/device/vendor && -r $card/device/device ]] || continue
+    vendor=$(<"$card/device/vendor")
+    device=$(<"$card/device/device")
+    [[ $vendor == 0x1002 || $vendor == 0x8086 ]] || continue
+    [[ $device =~ ^0x[[:xdigit:]]{4}$ ]] || continue
+    for port in "$card"-DP-* "$card"-HDMI-A-*; do
+      [[ -r $port/status && $(<"$port/status") == connected ]] || continue
+      name=${port#"$card"-}
+      [[ -z $pick || $pick == "$name" ]] || continue
+      # More than one eligible dock is ambiguous. Use the first port on a single dock.
+      [[ -z $adapter ]] || return 0
+      adapter=${vendor#0x}:${device#0x}
+      out=$name
+      break
+    done
+  done
+  [[ -n $adapter ]] || return 0
+  VULKAN_ADAPTER=$adapter
+  OUTPUT_CONNECTOR="$out,$panel"
+}
+_egpu_bz_generic
+unset -f _egpu_bz_generic

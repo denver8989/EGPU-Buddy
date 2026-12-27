@@ -436,6 +436,28 @@ if [ "$IS_BAZZITE" = 1 ] && want desktopapp; then
   if [ -x "$QR" ] && ! ldd "$QR" 2>/dev/null | grep -q 'not found'; then sudo install -D -m755 "$QR" /usr/local/lib/egpu-buddy/egpu-buddy-qml
   else echo "note: no QML runner for this Bazzite release; the desktop app opens in the browser instead (no tray icon)"; fi
 fi
+# Bazzite AMD / Intel session integration uses the stock gamescope, independent of the GBM build.
+if [ "$IS_BAZZITE" = 1 ] && [ "$GPU_VENDOR" = amd ] && want session; then
+  HK="$USER_HOME/.local/lib/nv-egpu-buddy/bazzite-session-env"
+  SD="$USER_HOME/.config/gamescope-session-plus/sessions.d"
+  umkdir "$(dirname "$HK")" "$SD"
+  # Updates may run as root. Open files in the home directory as the session user.
+  write_session_file(){
+    if [ "$AS_ROOT" = 1 ]; then runuser -u "$USER_NAME" -- tee "$1" >/dev/null
+    else cat > "$1"; fi
+  }
+  write_session_file "$HK" < "$ROOT/packaging/bazzite/egpu-amd-session-env"
+  # Reuse the managed paths and ownership marker for vendor changes and uninstall.
+  for c in steam ogui-steam; do
+    if [ ! -L "$SD/$c" ] && { [ ! -e "$SD/$c" ] || grep -qs '^# SteamOS EGPU Buddy: Game Mode on ' "$SD/$c"; }; then
+      printf '%s\n' '# SteamOS EGPU Buddy: Game Mode on a removable AMD / Intel GPU' \
+        '. "$HOME/.local/lib/nv-egpu-buddy/bazzite-session-env"' | write_session_file "$SD/$c"
+    elif ! grep -qsF "$HK" "$SD/$c"; then
+      echo "note: $SD/$c is your own file; add this line for Game Mode on the eGPU: . \"$HK\""
+    fi
+  done
+  unset -f write_session_file
+fi
 if want gamescope && [ "$IS_BAZZITE" = 1 ]; then
   # Bazzite only. Its Game Mode is gamescope-session-plus, not SteamOS's gamescope-session: our session wrapper and
   # drop-ins never run there. The NVIDIA picture fix goes in through the session's own per-client config instead.
