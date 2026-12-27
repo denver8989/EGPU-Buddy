@@ -231,6 +231,16 @@ Add the required kernel parameters to your bootloader configuration now? (backup
   fi
 fi
 if [ "$rc" = 0 ]; then
+  # The progress window hides the core installer's missing-tool warning.
+  if [ "$IS_BAZZITE" = 1 ] && [ "$GUI" = 1 ] && want core && ! command -v modetest >/dev/null 2>&1; then
+    zenity --warning --title="EGPU Buddy — modetest is missing" --width=520 --text="Buddy uses modetest to turn off the internal display in Game Mode. Without it, the backlight may stay on.
+
+To install modetest on Bazzite, run this command in a terminal:
+
+sudo rpm-ostree install drm-utils
+
+Save your work and reboot to activate the package." || :
+  fi
   msg "Installed: $sel
 
 Next: reboot with the eGPU DISCONNECTED, then plug it in once the session is up.
