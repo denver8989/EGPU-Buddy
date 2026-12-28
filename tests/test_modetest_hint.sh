@@ -19,6 +19,9 @@ verify_guidance(){
   [[ $1 == *"internal display"* && $1 == *"sudo rpm-ostree install drm-utils"* && $1 == *"reboot"* ]]
 }
 LOG=fixture
+# Simulate the recorded track even with the isolated PATH below.
+cat(){ [[ $1 == /etc/nv-egpu-buddy/track ]] || return 1; echo "${recorded_track:-}"; }
+EGPU_TRACK=
 for IS_BAZZITE in 0 1; do
   for present in 0 1; do
     unset -f modetest || :
@@ -53,4 +56,13 @@ for IS_BAZZITE in 0 1; do
       done
     done
   done
+done
+
+IS_BAZZITE=1 GUI=1 sel=core rc=0
+unset -f modetest || :
+for source in recorded requested; do
+  recorded_track= EGPU_TRACK=
+  if [[ $source == recorded ]]; then recorded_track=nv-gpu-buddy; else EGPU_TRACK=nv-gpu-buddy; fi
+  result=$(PATH=/nonexistent eval "$finish")
+  [[ $result == success ]]
 done
