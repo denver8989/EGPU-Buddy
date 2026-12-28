@@ -116,6 +116,11 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
         script = 'umkdir(){ mkdir -p "$@"; }; uown(){ :; }; want(){ [[ $1 == "$PART" ]]; };\n' + block
         return script
 
+    def check_removal(self):
+        src = (ROOT / "uninstall.sh").read_text()
+        body = src[src.index("# Protect a personal session hook"):src.index("userctl(){")]
+        self.shell(body.replace("/etc/", str(self.root / "etc") + "/"))
+
     def test_preserve_unmanaged_hook(self):
         hook = self.root / HK
         hook.parent.mkdir(parents=True)
@@ -131,6 +136,8 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
                 with self.assertRaises(subprocess.CalledProcessError):
                     self.shell(self.installer(), IS_BAZZITE="1", GPU_VENDOR="amd", PART="session")
                 self.assertFalse((self.root / CLIENTS / "steam").exists())
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.check_removal()
                 if kind == "regular":
                     self.assertEqual(hook.read_text(), "personal")
                 else:
@@ -165,6 +172,7 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
                 self.shell('umkdir(){ mkdir -p "$@"; }; uown(){ :; }; BZ_GS=fixture;\n' + nv)
                 self.assertIn("NVIDIA", (self.root / CLIENTS / "steam").read_text())
                 self.assertNotEqual((self.root / HK).read_bytes(), HOOK.read_bytes())
+        self.check_removal()
         cleanup = (ROOT / "uninstall.sh").read_text().split("# Bazzite: the Game Mode hook", 1)[1]
         fragment = "\n".join(cleanup.splitlines()[1:4])
         self.assertIn(str(HK), fragment)
