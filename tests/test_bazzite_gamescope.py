@@ -104,6 +104,11 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
             self.write("etc/nv-egpu-buddy/gpu-vendor", vendor)
             self.assertEqual(self.route(), "|")
 
+    def test_nv_track_with_stale_vendor(self):
+        self.dock()
+        self.write("etc/nv-egpu-buddy/track", "nv-gpu-buddy")
+        self.assertEqual(self.route(), "|")
+
     def test_session_files(self):
         src = (ROOT / "install.sh").read_text()
         block = src.split("# Bazzite AMD / Intel session integration", 1)[1].split("\n", 1)[1]

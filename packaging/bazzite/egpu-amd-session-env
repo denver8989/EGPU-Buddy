@@ -2,6 +2,7 @@
 _egpu_bz_generic() {
   grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release || return 0
   [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] || return 0
+  [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] || return 0
   local rt=${XDG_RUNTIME_DIR:-/run/user/$UID} card port panel="" pick="" vendor device adapter="" out="" name failures
   # The session is restarted before Safe Detach removes the PCI device.
   if [[ -e "$rt/egpu-detach-mode" || -e /run/nvegpu/gm-detach-pending ]]; then
