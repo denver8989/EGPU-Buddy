@@ -109,11 +109,41 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
         self.write("etc/nv-egpu-buddy/track", "nv-gpu-buddy")
         self.assertEqual(self.route(), "|")
 
-    def test_session_files(self):
+    def installer(self):
         src = (ROOT / "install.sh").read_text()
         block = src.split("# Bazzite AMD / Intel session integration", 1)[1].split("\n", 1)[1]
         block = block.split("\nfi\n", 1)[0] + "\nfi\n"
         script = 'umkdir(){ mkdir -p "$@"; }; uown(){ :; }; want(){ [[ $1 == "$PART" ]]; };\n' + block
+        return script
+
+    def test_preserve_unmanaged_hook(self):
+        hook = self.root / HK
+        hook.parent.mkdir(parents=True)
+        target = self.root / "personal"
+        for kind in ("link", "dangling", "regular"):
+            with self.subTest(kind=kind):
+                if kind == "regular":
+                    hook.write_text("personal")
+                else:
+                    if kind == "link":
+                        target.write_text("personal")
+                    hook.symlink_to(target)
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.shell(self.installer(), IS_BAZZITE="1", GPU_VENDOR="amd", PART="session")
+                self.assertFalse((self.root / CLIENTS / "steam").exists())
+                if kind == "regular":
+                    self.assertEqual(hook.read_text(), "personal")
+                else:
+                    self.assertTrue(hook.is_symlink())
+                    if kind == "link":
+                        self.assertEqual(target.read_text(), "personal")
+                        target.unlink()
+                    else:
+                        self.assertFalse(target.exists())
+                hook.unlink()
+
+    def test_session_files(self):
+        script = self.installer()
         for bz, vendor, part in [("0", "amd", "session"), ("1", "nvidia", "session"), ("1", "amd", "core")]:
             self.shell(script, IS_BAZZITE=bz, GPU_VENDOR=vendor, PART=part)
             self.assertFalse((self.root / HK).exists())
@@ -125,6 +155,16 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
             self.assertIn("your own file", msg)
             self.assertEqual((self.root / HK).read_bytes(), HOOK.read_bytes())
             self.assertIn(str(HK), (self.root / CLIENTS / "steam").read_text())
+            if mode == "0":
+                # Exercise only the NVIDIA hook writer in the temporary home.
+                source = (ROOT / "install.sh").read_text()
+                start = source.index('  HK=', source.index('  # hook: one line per Game Mode client'))
+                nv = source[start:source.index('elif want gamescope;', start)]
+                self.assertNotIn("sudo", nv)
+                self.assertNotIn("systemctl", nv)
+                self.shell('umkdir(){ mkdir -p "$@"; }; uown(){ :; }; BZ_GS=fixture;\n' + nv)
+                self.assertIn("NVIDIA", (self.root / CLIENTS / "steam").read_text())
+                self.assertNotEqual((self.root / HK).read_bytes(), HOOK.read_bytes())
         cleanup = (ROOT / "uninstall.sh").read_text().split("# Bazzite: the Game Mode hook", 1)[1]
         fragment = "\n".join(cleanup.splitlines()[1:4])
         self.assertIn(str(HK), fragment)

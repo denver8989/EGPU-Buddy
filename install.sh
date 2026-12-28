@@ -441,10 +441,22 @@ if [ "$IS_BAZZITE" = 1 ] && [ "$GPU_VENDOR" = amd ] && want session; then
   HK="$USER_HOME/.local/lib/nv-egpu-buddy/bazzite-session-env"
   SD="$USER_HOME/.config/gamescope-session-plus/sessions.d"
   umkdir "$(dirname "$HK")" "$SD"
-  # Updates may run as root. Open files in the home directory as the session user.
+  # Accept the previous AMD and NVIDIA hooks. Preserve personal files and links.
+  if [ -L "$HK" ] || { [ -e "$HK" ] && { [ ! -f "$HK" ] ||
+       ! grep -qsE '^(_egpu_bz_generic\(\) \{|_egpu_bz\(\)\{)' "$HK"; }; }; then
+    echo "Cannot install the Bazzite session hook over a custom file or link: $HK" >&2
+    exit 1
+  fi
+  # Selfheal runs as root. Create and replace files as the session user.
   write_session_file(){
-    if [ "$AS_ROOT" = 1 ]; then runuser -u "$USER_NAME" -- tee "$1" >/dev/null
-    else cat > "$1"; fi
+    local tmp
+    local -a as_user=()
+    if [ "$AS_ROOT" = 1 ]; then as_user=(runuser -u "$USER_NAME" --); fi
+    tmp=$("${as_user[@]}" mktemp "$1.XXXXXX") || return 1
+    if ! "${as_user[@]}" tee "$tmp" >/dev/null || ! "${as_user[@]}" mv -fT "$tmp" "$1"; then
+      "${as_user[@]}" rm -f -- "$tmp"
+      return 1
+    fi
   }
   write_session_file "$HK" < "$ROOT/packaging/bazzite/egpu-amd-session-env"
   # Reuse the managed paths and ownership marker for vendor changes and uninstall.
