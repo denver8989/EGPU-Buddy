@@ -150,6 +150,14 @@ class KWinRouting(unittest.TestCase):
         self.assertEqual(result[RENDER], "/dev/dri/renderD141")
         self.assertEqual(result["__GLX_VENDOR_LIBRARY_NAME"], "nvidia")
 
+    def test_nv_track_keeps_previous_pin(self):
+        self.platform("bazzite", "amd")
+        self.host()
+        self.dock()
+        self.write("etc/nv-egpu-buddy/track", "nv-gpu-buddy")
+        self.out.write_text(RENDER + "=/dev/dri/renderD133\n")
+        self.assertEqual(self.generate()[RENDER], "/dev/dri/renderD133")
+
     def test_other_platforms_keep_inherited_values(self):
         # Force the generator to run even where install.sh would skip it.
         for system, vendor in [("steamos", "amd"), ("cachyos", "nvidia"),

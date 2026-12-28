@@ -13,7 +13,8 @@ s=$HOME/.config/plasma-workspace/env/00-egpu-free-nvidia-modeset.sh
 # KWin to the internal render node. Recompute the route on the next start
 # without carrying that pin over to the dock or a renumbered DRM device.
 if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
-   [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] && [ -f "$out" ]; then
+   [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+   [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] && [ -f "$out" ]; then
   for key in KWIN_DRM_DEVICES KWIN_RENDER_NODES; do
     if [ -n "${!key-}" ] && grep -Fqx -- "$key=${!key}" "$out"; then
       unset "$key"
