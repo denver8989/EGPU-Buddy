@@ -43,5 +43,28 @@ LD_PRELOAD="$pre_other" XDG_CURRENT_DESKTOP=KDE bash -c '. "$1" >/dev/null 2>&1
       else systemctl --user unset-environment LD_PRELOAD 2>/dev/null; fi ;;
     esac
   fi; }
+# NVIDIA eGPU: with its monitor off or unplugged the script leaves KWin's default, but the last eGPU desktop's "NVIDIA card
+# only" comes back through this file and the systemd user session: KWin then starts on a card without a screen and every
+# screen stays dark. Start on the handheld's screen instead (as with no eGPU); egpu-hotplug-mount.sh moves the desktop to the
+# eGPU when its monitor appears. Written out, not just left empty: the file must outrank the user session's leftover.
+if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release && [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = nvidia ] &&
+   [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ]; then
+  devs=$(sed -n 's/^KWIN_DRM_DEVICES=//p' "$out" 2>/dev/null); lit=0; nv=0
+  [ -n "$devs" ] || devs=${KWIN_DRM_DEVICES-}
+  for c in ${devs//:/ }; do c=${c##*/}
+    grep -qs 0x10de "/sys/class/drm/$c/device/vendor" && nv=1
+    grep -qsx connected /sys/class/drm/"$c"-*/status && lit=1
+  done
+  hc=$(ls -d /sys/class/drm/card*-"${EGPU_PANEL_CONNECTOR:-eDP-1}" 2>/dev/null | head -n 1); hc=${hc##*/}; hc=${hc%%-*}
+  hr=$(ls "/sys/class/drm/$hc/device/drm" 2>/dev/null | grep -m1 renderD)
+  if [ "$nv" = 1 ] && [ "$lit" = 0 ] && [ -n "$hc" ] && [ -n "$hr" ]; then
+    icd=/usr/share/vulkan/icd.d/radeon_icd; grep -qs 0x8086 "/sys/class/drm/$hc/device/vendor" && icd=/usr/share/vulkan/icd.d/intel_icd
+    [ -r "$icd.json" ] && icd=$icd.json || icd=$icd.x86_64.json
+    printf '%s\n' "KWIN_DRM_DEVICES=/dev/dri/$hc" "KWIN_RENDER_NODES=/dev/dri/$hr" \
+      __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json __GLX_VENDOR_LIBRARY_NAME=mesa > "$out"
+    [ -r "$icd" ] && printf '%s\n' "VK_DRIVER_FILES=$icd" "VK_ICD_FILENAMES=$icd" >> "$out"
+    printf '%s [kwin-env] no monitor on the NVIDIA eGPU: desktop on the handheld screen\n' "$(date '+%F %T')" >> "$HOME/.egpu-desktop-display.log"
+  fi
+fi
 printf '%s [kwin-env] compositor starts with: %s%s\n' "$(date '+%F %T')" "$(tr '\n' ' ' < "$out" 2>/dev/null)" "${nvt:+ (NVIDIA settings loader for desktop games)}" >> "$HOME/.egpu-desktop-display.log"
 exit 0

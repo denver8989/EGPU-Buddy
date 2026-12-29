@@ -150,6 +150,39 @@ class KWinRouting(unittest.TestCase):
         self.assertEqual(result[RENDER], "/dev/dri/renderD141")
         self.assertEqual(result["__GLX_VENDOR_LIBRARY_NAME"], "nvidia")
 
+    def nvidia(self, connected):
+        self.platform("bazzite", "nvidia")
+        self.host()
+        self.dock("0x10de", connected)
+        for name in ("vulkan/icd.d/nvidia_icd.json", "vulkan/icd.d/radeon_icd.x86_64.json",
+                     "glvnd/egl_vendor.d/10_nvidia.json"):
+            self.write("usr/share/" + name, "{}")
+
+    EGPU_ONLY = {DRM: "/dev/dri/card7", RENDER: "/dev/dri/renderD141", "__GLX_VENDOR_LIBRARY_NAME": "nvidia"}
+
+    def test_nvidia_without_monitor_uses_handheld(self):
+        # The leftover comes from the user session, then also from the file; the monitor returning restores the eGPU.
+        self.nvidia(connected=False)
+        for _ in range(2):
+            result = self.generate(**self.EGPU_ONLY)
+            self.assertEqual((result[DRM], result[RENDER]), ("/dev/dri/card2", "/dev/dri/renderD133"))
+            self.assertEqual(result["__GLX_VENDOR_LIBRARY_NAME"], "mesa")
+            self.assertIn("radeon", result["VK_DRIVER_FILES"])
+        self.write("sys/class/drm/card7-DP-8/status", "connected")
+        result = self.generate()
+        self.assertEqual((result[DRM], result[RENDER]), ("/dev/dri/card7", "/dev/dri/renderD141"))
+        self.assertEqual(result["__GLX_VENDOR_LIBRARY_NAME"], "nvidia")
+        self.assertIn("nvidia", result["VK_DRIVER_FILES"])
+
+    def test_nvidia_first_login_without_monitor_is_unchanged(self):
+        self.nvidia(connected=False)
+        self.assertEqual(self.generate(), {})
+
+    def test_built_in_nvidia_track_is_unchanged(self):
+        self.nvidia(connected=False)
+        self.write("etc/nv-egpu-buddy/track", "nv-gpu-buddy")
+        self.assertEqual(self.generate(**self.EGPU_ONLY)[DRM], "/dev/dri/card7")
+
     def test_nv_track_keeps_previous_pin(self):
         self.platform("bazzite", "amd")
         self.host()
@@ -166,6 +199,31 @@ class KWinRouting(unittest.TestCase):
                 self.platform(system, vendor)
                 self.out.write_text(RENDER + "=/dev/dri/renderD133\n")
                 self.assertEqual(self.generate()[RENDER], "/dev/dri/renderD133")
+
+    def test_crash_leftover_on_steamos_and_cachyos(self):
+        # Plasma sources the script there; a crashed desktop leaves the detach pin in the user session.
+        session = self.root / "session"
+        fake = self.bin / "systemctl"
+        fake.unlink()
+        fake.write_text('#!/bin/bash\n[ "$2" = show-environment ] && exec cat "%s"\n'
+                        '[ "$2" = unset-environment ] && sed -i "/^$3=/d" "%s"\n' % (session, session))
+        fake.chmod(0o755)
+        self.host()
+        self.dock()
+        env = self.env | {"XDG_CURRENT_DESKTOP": "KDE"}
+        script = '. "$1"; echo "$KWIN_DRM_DEVICES"'
+        for system, vendor, pin, kept in [("steamos", "amd", "renderD133", False), ("cachyos", "amd", "renderD133", False),
+                                          ("cachyos", "amd", "renderD141", True), ("bazzite", "amd", "renderD133", True),
+                                          ("cachyos", "nvidia", "renderD133", True)]:
+            with self.subTest(system=system, vendor=vendor, pin=pin):
+                self.platform(system, vendor)
+                session.write_text(RENDER + "=/dev/dri/" + pin + "\nOTHER=1\n")
+                out = subprocess.run(["/bin/bash", "-c", script, "_", self.home / ROUTE], env=env, timeout=5,
+                                     capture_output=True, text=True).stdout
+                self.assertEqual(RENDER in session.read_text(), kept)
+                self.assertIn("OTHER=1", session.read_text())
+                if vendor == "amd":
+                    self.assertIn("/dev/dri/card7:/dev/dri/card2", out)
 
 
 if __name__ == "__main__":

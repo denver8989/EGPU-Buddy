@@ -5,7 +5,7 @@ say where it came from.
 
 ## Code contributors
 
-- **[Labaman](https://github.com/Labaman):** the installer's modetest package hint on Bazzite ([PR #14](https://github.com/denver8989/EGPU-Buddy/pull/14)).
+- **[Labaman](https://github.com/Labaman):** the installer's modetest package hint on Bazzite ([PR #14](https://github.com/denver8989/EGPU-Buddy/pull/14)); the desktop's graphics card choice after a Safe Detach on Bazzite with AMD / Intel eGPUs ([PR #15](https://github.com/denver8989/EGPU-Buddy/pull/15)).
 
 ## On-device testing
 

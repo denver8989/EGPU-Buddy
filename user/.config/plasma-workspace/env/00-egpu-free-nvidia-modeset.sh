@@ -184,6 +184,16 @@ _egpu_stage_desktop_kwin() {
       _a_card=$(_egpu_card_for_pci "${_a_dev##*/}" || true); _a_ic=$(_egpu_card_for_pci "$_a_pp" || true)
       if [ -n "$_a_card" ] && [ -n "$_a_ic" ]; then
         export KWIN_DRM_DEVICES="$_a_card:$_a_ic" DRI_PRIME="pci-$(printf '%s' "${_a_dev##*/}" | tr ':.' '__')!"
+        # SteamOS / CachyOS: a Safe Detach's pin to the handheld's render node stays in the user session when that desktop
+        # crashed (KDE only clears it on a clean logout), and KWin would draw the eGPU's screen on the handheld. That exact
+        # value only; Bazzite does this in egpu-kwin-env.
+        if [ "$_egpu_bz" = 0 ]; then
+          local _a_ir; _a_ir=$(_egpu_render_for_card "$_a_ic" || true)
+          if [ -n "$_a_ir" ] && systemctl --user show-environment 2>/dev/null | grep -qxF "KWIN_RENDER_NODES=$_a_ir"; then
+            systemctl --user unset-environment KWIN_RENDER_NODES >/dev/null 2>&1 || true
+            [ "${KWIN_RENDER_NODES:-}" != "$_a_ir" ] || unset KWIN_RENDER_NODES
+          fi
+        fi
         _egpu_emlog "Plasma pre-compositor: AMD / Intel eGPU ${_a_dev##*/} has a screen -> KWIN_DRM_DEVICES=$KWIN_DRM_DEVICES"
         return 0
       fi

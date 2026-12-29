@@ -4,6 +4,11 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-29 — 0.7.324 prepared (PR #15 merged + two follow-ups), publish needs the owner's OK
+- egpu-kwin-env (Bazzite, NVIDIA eGPU): result names only an NVIDIA card with no connected screen -> pinned to the handheld (KWin + mesa). Monitor returning: egpu-hotplug-mount's crosstalk check re-logs onto the eGPU.
+- 00-egpu-free-nvidia-modeset.sh (SteamOS / CachyOS, AMD / Intel branch): drops a leftover KWIN_RENDER_NODES equal to the handheld's node from the user session.
+- tests/test_bazzite_kwin.py 15 cases. Neither follow-up tested on real hardware.
+
 ## 2026-12-26 — 0.7.322: CachyOS session switch for every eGPU (owner: "needs to be fixed for all users affected")
 - egpu-buddy-return-to-game.sh: any vendor, plasmalogin or sddm, when CachyOS's steam-set-session exists; pin released only when zz-steamos-autologin.conf asks gamescope and is NEWER than our pin (CachyOS writes gamescope there at every desktop login by default, so "asks gamescope" alone would break attach relogins).
 - egpu-dm-session drop_stale_main (pin/unpin/migrate): removes only Session= from a leftover /etc/plasmalogin.conf, keeps User=/Relogin=; restores the file 0.7.321 moved aside.

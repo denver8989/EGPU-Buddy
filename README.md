@@ -194,7 +194,7 @@ attaching are listed in [docs/TECHNICAL.md](docs/TECHNICAL.md#reporting-problems
 This builds on other people's work. Full details, with links and licenses: [CREDITS.md](CREDITS.md).
 
 - **Testers:** SilverplayerX, 1khanfusion, ming, RetroMann, zergpoop, Ivan C.nunes, and akamel001 and bbauti on GitHub (details in [CREDITS.md](CREDITS.md)).
-- **[Labaman](https://github.com/Labaman):** code contributor (Bazzite installer fix, PR #14).
+- **[Labaman](https://github.com/Labaman):** code contributor (Bazzite fixes, PRs #14 and #15).
 - **seerge ([G-Helper](https://github.com/seerge/g-helper)), RomanYazvinsky** and
   **[Handheld Daemon](https://github.com/hhd-dev/hhd):** the XG Mobile's USB control protocol (fan, lights).
 - **matt-schwartz:** found the root cause of the NVIDIA Game Mode corruption.

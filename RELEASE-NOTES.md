@@ -1,3 +1,10 @@
+0.7.324 — The desktop picks the right graphics card and screen after a detach, a crash or a missing monitor.
+
+- Fixed: after a Safe Detach and plugging the eGPU back in, the desktop could still be drawn by the handheld's graphics. (Bazzite, AMD and Intel eGPUs.)
+- Fixed: when the desktop started while the eGPU's monitor was off or unplugged, every screen could stay dark. It now starts on the handheld's screen. (Bazzite, NVIDIA eGPUs.)
+- Fixed: the desktop could be drawn by the handheld's graphics after it had crashed following a Safe Detach. (SteamOS and CachyOS, AMD and Intel eGPUs.)
+- Contributor: thank you to [Labaman](https://github.com/Labaman), who found and fixed the first one ([PR #15](https://github.com/denver8989/EGPU-Buddy/pull/15)).
+
 0.7.323 — Bazzite: the installer names the right package for modetest.
 
 - Fixed: when modetest was missing, the installer suggested the wrong package, and the graphical installer hid the warning. It now names drm-utils and shows how to install it; without it the handheld's screen can stay lit in Game Mode. (Bazzite only; SteamOS and CachyOS unchanged.)
