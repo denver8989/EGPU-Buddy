@@ -3,6 +3,10 @@
 Nothing in this repository would work without the people below. Where a fix is vendored, the file names in this repo
 say where it came from.
 
+## Code contributors
+
+- **[Labaman](https://github.com/Labaman):** the installer's modetest package hint on Bazzite ([PR #14](https://github.com/denver8989/EGPU-Buddy/pull/14)).
+
 ## On-device testing
 
 - **1khanfusion** (Discord) — on-device testing of Bazzite on the Legion Go 2 (Ryzen Z2) with a Gigabyte AORUS AI Box
