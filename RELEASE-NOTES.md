@@ -1,6 +1,7 @@
 0.7.323 — Bazzite: the installer names the right package for modetest.
 
-- Fixed: when modetest was missing, the installer suggested the wrong package, and the graphical installer hid the warning. It now names drm-utils and shows how to install it; without it the handheld's screen can stay lit in Game Mode. Thanks to Labaman for the fix. (Bazzite only; SteamOS and CachyOS unchanged.)
+- Fixed: when modetest was missing, the installer suggested the wrong package, and the graphical installer hid the warning. It now names drm-utils and shows how to install it; without it the handheld's screen can stay lit in Game Mode. (Bazzite only; SteamOS and CachyOS unchanged.)
+- Contributor: thank you to [Labaman](https://github.com/Labaman), who found and fixed this ([PR #14](https://github.com/denver8989/EGPU-Buddy/pull/14)).
 
 0.7.322 — Switching between Gaming Mode and the desktop on CachyOS: fixed for every eGPU.
 
