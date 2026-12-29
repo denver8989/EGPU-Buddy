@@ -9,6 +9,18 @@
 out=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/egpu-kwin.env
 s=$HOME/.config/plasma-workspace/env/00-egpu-free-nvidia-modeset.sh
 [ -r "$s" ] || { : > "$out"; exit 0; }
+# ExecStartPre inherits its own previous EnvironmentFile. Safe Detach pins
+# KWin to the internal render node. Recompute the route on the next start
+# without carrying that pin over to the dock or a renumbered DRM device.
+if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
+   [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+   [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] && [ -f "$out" ]; then
+  for key in KWIN_DRM_DEVICES KWIN_RENDER_NODES; do
+    if [ -n "${!key-}" ] && grep -Fqx -- "$key=${!key}" "$out"; then
+      unset "$key"
+    fi
+  done
+fi
 # NVIDIA settings (experimental): the script also decides whether the desktop's games get EGPU Buddy's settings loader
 # (LD_PRELOAD, only on the NVIDIA route and once settings were saved). KWin does not need it - Steam and the games do,
 # and they start from Plasma's shell and autostart, which take their environment from the systemd user session when
