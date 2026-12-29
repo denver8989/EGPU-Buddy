@@ -1,3 +1,7 @@
+0.7.323 — Bazzite: the installer names the right package for modetest.
+
+- Fixed: when modetest was missing, the installer suggested the wrong package, and the graphical installer hid the warning. It now names drm-utils and shows how to install it; without it the handheld's screen can stay lit in Game Mode. Thanks to Labaman for the fix. (Bazzite only; SteamOS and CachyOS unchanged.)
+
 0.7.322 — Switching between Gaming Mode and the desktop on CachyOS: fixed for every eGPU.
 
 - Fixed: after CachyOS's latest Game Mode session update, "Return to Gaming Mode" could just restart the desktop, or "Switch to Desktop" could come back to Game Mode. 0.7.321 covered only some NVIDIA setups; this covers NVIDIA, AMD and Intel eGPUs. (CachyOS; SteamOS and Bazzite unchanged.)
