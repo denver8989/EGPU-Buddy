@@ -91,8 +91,14 @@ for c in systemctl udevadm lspci; do command -v $c >/dev/null || { echo "missing
 lspci -Dn | grep -qE '0300: 10de:' || echo "note: no NVIDIA GPU on the bus right now (fine, it is hot-pluggable)"
 # runtime tools the scripts call (package names are Arch/SteamOS; Bazzite equivalents are similar)
 miss=""; for c in setpci:pciutils modetest:libdrm fuser:psmisc jq:jq xxd:vim perl:perl python3:python qdbus6:qt6-tools kscreen-doctor:libkscreen xprop:xorg-xprop boltctl:bolt nvidia-smi:nvidia-utils; do
+  if [ "$IS_BAZZITE" = 1 ] && [ "$c" = modetest:libdrm ]; then c=modetest:drm-utils; fi
   command -v "${c%%:*}" >/dev/null 2>&1 || miss="$miss ${c%%:*}(${c#*:})"; done
 [ -z "$miss" ] || echo "warning: missing tools, some paths will degrade:$miss"
+if [ "$IS_BAZZITE" = 1 ] && want core && ! command -v modetest >/dev/null 2>&1; then
+  echo "Without modetest, Buddy may leave the internal display lit in Game Mode."
+  echo "To install it on Bazzite, run the following command in a terminal and then reboot:"
+  echo "  sudo rpm-ostree install drm-utils"
+fi
 STOCK=${STOCK_GAMESCOPE_SESSION:-}; [ -n "$STOCK" ] || for s in /usr/lib/steamos/gamescope-session /usr/bin/gamescope-session /usr/bin/gamescope-session-plus; do [ -f "$s" ] && { STOCK=$s; break; }; done
 [ -n "$STOCK" ] || echo "warning: no gamescope-session script found; Game Mode pieces will be inert"
 # NVIDIA userspace + driver packages (the hot-plug path loads nvidia-open; nvidia-smi/NVML drive the controls)

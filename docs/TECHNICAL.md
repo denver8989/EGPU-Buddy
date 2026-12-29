@@ -292,12 +292,29 @@ otherwise in the terminal). Developers can instead clone the repository and use 
 
 ### What it needs on the machine
 
-Beyond systemd, udev and `pciutils`, the scripts call `setpci`, `modetest` (libdrm), `fuser` (psmisc), `jq`, `xxd`,
+Beyond systemd, udev and `pciutils`, the scripts call `setpci`, `modetest` (`drm-utils` on Bazzite, `libdrm` on Arch-based systems), `fuser` (psmisc), `jq`, `xxd`,
 `perl`, `python3`, `qdbus6`, `kscreen-doctor`, `xprop`, `boltctl` and `nvidia-smi`; the installer warns about any
 that are missing. The desktop app wants `python-gobject` with GTK 4 and WebKitGTK 6.0 for its window and falls back
 to your browser without them. Nothing else is required and no other project is referenced: if you run something of
 your own that must stop before the driver unloads or start after an attach, drop an executable into
 `/etc/nv-egpu-buddy/hooks.d/{pre-unload,post-attach,post-detach}/`.
+
+#### Missing modetest on Bazzite
+
+Buddy uses `modetest` to identify and switch off the internal display in Game Mode.
+If it is missing, the backlight may stay on with an external monitor connected.
+The graphical installer warns after a successful core installation. The same
+instructions appear in the terminal or installation log. Buddy does not install
+the package or reboot for you.
+
+On Bazzite, run this in a terminal:
+
+```sh
+sudo rpm-ostree install drm-utils
+```
+
+Save your work and reboot to activate the package. After rebooting, run
+`command -v modetest` to verify that the utility is available.
 
 ### Kernel command line
 
