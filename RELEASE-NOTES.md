@@ -1,6 +1,7 @@
 Unreleased — Game Mode resume with AMD and Intel eGPUs
 
-- A monitor hotplug event on wake could restart Game Mode even when the same session and dock were still using the selected screen. Buddy now skips this redundant automatic Attach. Manual Attach is unchanged. Reproduced on SteamOS with a Legion Go S and RX 9060 XT. The fix has been tested in simulation only.
+- A monitor hotplug event on wake could restart Game Mode even when the session, dock and selected screen had not changed. Buddy now skips this redundant automatic Attach. Manual Attach is unchanged.
+- On SteamOS with a Legion Go S and RX 9060 XT, Gamescope kept its PID across sleep in each of two tests with the built-in screen selected and the display changes from #20 installed. Intel eGPUs were tested in simulation only.
 
 0.7.329 — The memory access startup setting is only offered where it does something.
 
