@@ -105,7 +105,7 @@ config(){ local cfg c
     [ -n "$cfg" ] || cfg=$(cat /etc/default/limine 2>/dev/null)
   elif command -v steamos-readonly >/dev/null 2>&1; then   # SteamOS: the boot menu itself, not only the drop-in it is built from
     cfg=$(cat "$(ls /efi/EFI/steamos/grub.cfg /boot/efi/EFI/steamos/grub.cfg /boot/grub/grub.cfg 2>/dev/null | head -1)" 2>/dev/null)
-  else cfg=$(cat /etc/default/grub /etc/default/grub.d/*.cfg /boot/loader/entries/*.conf 2>/dev/null); fi
+  else cfg=$(cat /etc/default/grub /etc/default/grub.d/*.cfg /boot/loader/entries/*.conf /efi/loader/entries/*.conf /boot/efi/loader/entries/*.conf 2>/dev/null); fi
   printf '%s' "$cfg"; }
 written(){ local cfg
   if bazzite_dma_policy; then
@@ -317,14 +317,16 @@ elif [ -f /etc/default/grub ]; then                                   # GRUB (Ar
   edit /etc/default/grub "s|^GRUB_CMDLINE_LINUX_DEFAULT=\".*\"|GRUB_CMDLINE_LINUX_DEFAULT=\"$new\"|" && did=1
   cfg=$(ls /boot/grub/grub.cfg /boot/efi/EFI/*/grub.cfg /boot/grub2/grub.cfg 2>/dev/null | head -1)
   [ $DRY = 1 ] || { [ -n "$cfg" ] && grub-mkconfig -o "$cfg" >/dev/null 2>&1 && echo "grub config regenerated: $cfg" || echo "regenerate your GRUB config (grub-mkconfig -o <grub.cfg>) to apply"; }
-elif ls /boot/loader/entries/*.conf /efi/loader/entries/*.conf /boot/efi/loader/entries/*.conf >/dev/null 2>&1; then   # systemd-boot
+elif compgen -G '/boot/loader/entries/*.conf' >/dev/null || compgen -G '/efi/loader/entries/*.conf' >/dev/null || compgen -G '/boot/efi/loader/entries/*.conf' >/dev/null; then   # systemd-boot, any one of them (`ls` of all three failed unless all existed, up to 0.7.327)
   # CachyOS regenerates its entries from /etc/sdboot-manage.conf on every kernel update, and kernel-install from
   # /etc/kernel/cmdline: write those too, or the next kernel update drops the parameters again
   if [ -f /etc/sdboot-manage.conf ]; then cur=$(sed -n 's/^LINUX_OPTIONS="\(.*\)"$/\1/p' /etc/sdboot-manage.conf | head -1); new=$(merge "$cur")
     edit /etc/sdboot-manage.conf "s|^LINUX_OPTIONS=\".*\"|LINUX_OPTIONS=\"$new\"|" || true; fi
   if [ -f /etc/kernel/cmdline ]; then new=$(merge "$(head -1 /etc/kernel/cmdline)"); edit /etc/kernel/cmdline "1s|.*|$new|" || true; fi
   for f in /boot/loader/entries/*.conf /efi/loader/entries/*.conf /boot/efi/loader/entries/*.conf; do [ -f "$f" ] || continue
-    cur=$(sed -n 's/^options[[:space:]]*//p' "$f" | head -1); new=$(merge "$cur"); edit "$f" "s|^options[[:space:]].*|options $new|" && did=1; done
+    cur=$(sed -n 's/^options[[:space:]]*//p' "$f" | head -1); [ -n "$cur" ] || continue   # no options line (Windows, a UKI)
+    new=$(merge "$cur"); case " $cur " in *" iommu.passthrough=0 "*) new=" $new "; new=${new/ iommu=pt / }; new=${new# }; new=${new% } ;; esac   # CachyOS's Easy Anti-Cheat entry
+    edit "$f" "s|^options[[:space:]].*|options $new|" && did=1; done
 else
   echo "no supported bootloader config found (rpm-ostree, /etc/default/limine, /etc/default/grub, /boot/loader/entries). Add these parameters by hand:"; echo "  $WANT"; exit 3
 fi

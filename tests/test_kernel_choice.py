@@ -1,6 +1,5 @@
 """AMD / Intel installs: startup settings are written only when the user agreed (egpu-kernel-cmdline, GitHub #19)."""
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -9,10 +8,6 @@ SOURCE = Path(__file__).resolve().parents[1] / "system/usr/local/sbin/egpu-kerne
 PCI = "pci=realloc=on,hpmemsize=512M,hpmemprefsize=16G"
 REST = "pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native"
 FULL = f"{PCI},noaer {REST}"
-
-
-def fresh(r):   # the same fixture is set up twice in one test
-    shutil.rmtree(r / "none", ignore_errors=True)
 
 
 class Choice(unittest.TestCase):
@@ -32,7 +27,7 @@ class Choice(unittest.TestCase):
         f = self.r / "b" / name; f.write_text("#!/bin/bash\n" + body + "\n"); f.chmod(0o755)
 
     def system(self, kind, args, vendor="amd"):
-        self.kind = kind; fresh(self.r); (self.r / "proc/cmdline").write_text(f"root=UUID=x {args}\n")
+        self.kind = kind; (self.r / "proc/cmdline").write_text(f"root=UUID=x {args}\n")
         (self.r / "etc/nv-egpu-buddy/gpu-vendor").write_text(vendor + "\n")
         (self.r / "etc/os-release").write_text("ID=%s\n" % ("bazzite" if kind == "ostree" else "cachyos"))
         if kind == "ostree":   # deletes first, then appends, like rpm-ostree
@@ -49,7 +44,6 @@ for a in "$@"; do case "$a" in --append-if-missing=*) v=${{a#*=}}; case "$l" in 
             self.tool("grub-mkconfig", "exit 0")
         elif kind == "sdboot":
             self.cfg = self.r / "boot/loader/entries/a.conf"; self.cfg.write_text(f"title x\noptions root=UUID=x {args}\n")
-            d = self.r / "none/loader/entries"; d.mkdir(parents=True); (d / "b.conf").write_text("title y\noptions quiet\n")
 
     def go(self, *a, rc=0):
         p = subprocess.run(["bash", str(self.r / "h"), *a], env={"PATH": f"{self.r}/b:/usr/bin:/bin"}, capture_output=True, text=True)
@@ -122,6 +116,20 @@ for a in "$@"; do case "$a" in --append-if-missing=*) v=${{a#*=}}; case "$l" in 
             self.assertEqual(self.go("--choices"), ""); self.go("--choose", "-iommu=pt"); self.go("--adopt")
             self.assertEqual(self.choice.read_text(), "-iommu=pt\n"); self.go("--apply")
             for t in FULL.split() + ["nvidia-drm.modeset=1"]: self.assertIn(t, self.args())
+
+    def test_systemd_boot_entries(self):   # one folder is enough; the Easy Anti-Cheat entry keeps its own setting
+        for vendor in ("nvidia", "amd"):
+            for where in ("boot", "none"):
+                with self.subTest(vendor + where):
+                    self.setUp(); self.system("sdboot", "quiet", vendor=vendor); d = self.r / where / "loader/entries"
+                    if where != "boot": d.mkdir(parents=True); self.cfg.rename(d / "a.conf"); self.cfg = d / "a.conf"
+                    eac = d / "eac.conf"; eac.write_text("title EAC\noptions root=UUID=x iommu.passthrough=0 quiet\n")
+                    win = d / "win.conf"; win.write_text("title Windows\nefi /EFI/w.efi\n")
+                    self.go("--written", rc=1); self.go("--apply"); self.go("--written")
+                    for t in FULL.split(): self.assertIn(t, self.args())
+                    self.assertNotIn("iommu=pt", eac.read_text()); self.assertIn("iommu.passthrough=0", eac.read_text()); self.assertIn("pcie_aspm=off", eac.read_text())
+                    self.assertEqual(win.read_text(), "title Windows\nefi /EFI/w.efi\n"); self.assertEqual(len(list(d.glob("*.conf"))), 3)
+                    self.go("--apply", rc=None); self.assertEqual(self.args().count("iommu=pt"), 1); self.assertEqual(len(list(d.glob("*.conf"))), 3)
 
     def test_bad_names(self):
         self.system("ostree", "quiet"); self.go("--adopt")
