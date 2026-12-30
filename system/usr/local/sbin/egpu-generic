@@ -274,6 +274,23 @@ bringup|attach)
   # boot / login screen: no session to move. Game Mode picks the eGPU by itself (session wrapper); never touch the greeter's GPU.
   pgrep -U 1000 -x kwin_wayland >/dev/null || { log "no running session — nothing to move"; exit 0; }
   pgrep -u "$UN" -x plasmashell >/dev/null || { log "login screen, not a user desktop — nothing to move"; exit 0; }
+  # A monitor returning after login can fire attach before any session move.
+  # KWin may open both cards. Check its current route and renderer together.
+  if [ "$verb" = attach ] && [ "$manual" = 0 ] && [ -z "$force" ] &&
+     [ "$vendor" = amd ] && grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
+     [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+     [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
+     grep -qsx 83N6 /sys/class/dmi/id/product_name &&
+     grep -qsx 0x1002 "/sys/class/drm/$card/device/vendor" &&
+     grep -qsx 0x7590 "/sys/class/drm/$card/device/device" &&
+     grep -qsx removable "/sys/class/drm/$card/device/removable" &&
+     grep -qsx connected "/sys/class/drm/$card-$out/status" &&
+     kwin_info=$(as_deck timeout 3 /usr/bin/qdbus-qt6 org.kde.KWin /KWin supportInformation 2>/dev/null) &&
+     grep -qE "^KWIN_DRM_DEVICES=/dev/dri/$card(:|$)" <<< "$kwin_info" &&
+     grep -qE '^OpenGL renderer string: AMD Radeon RX 9060 XT( |$)' <<< "$kwin_info"; then
+    log "KWin already rendering on $card, skipping logout for $out"
+    exit 0
+  fi
   touch $MOVED; set_boot_vga "$bdf"; pin_plasma
   # eGPU first = KWin renders on it; the built-in GPU stays in the list so kscreen can switch the panel off properly
   as_deck systemctl --user set-environment "KWIN_DRM_DEVICES=/dev/dri/$card:/dev/dri/$(igpu_card)" \
