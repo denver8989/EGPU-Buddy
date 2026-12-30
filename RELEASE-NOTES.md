@@ -1,3 +1,7 @@
+Unreleased — Game Mode resume with AMD and Intel eGPUs
+
+- A monitor hotplug event on wake could restart Game Mode even when the same session and dock were still using the selected screen. Buddy now skips this redundant automatic Attach. Manual Attach is unchanged. Reproduced on SteamOS with a Legion Go S and RX 9060 XT. The fix has been tested in simulation only.
+
 0.7.329 — The memory access startup setting is only offered where it does something.
 
 - Improved: when `amd_iommu=off` or `iommu.passthrough=0` is set, "Direct memory access" (`iommu=pt`) is greyed out in Startup settings with the reason, and the app no longer asks about it or adds it. Tested on simulated systems. (AMD and Intel eGPUs, every system; NVIDIA unchanged.)

@@ -182,6 +182,46 @@ navi48_cmdline(){
   log "RX 9070: writing the kernel parameters back (active from the next restart)"
   systemd-run --no-block --collect --quiet --unit=egpu-navi48-cmdline /bin/sh -c \
     '/usr/local/sbin/egpu-kernel-cmdline --apply 2>&1 | sed "s/^/$(date "+%F %T") navi48-cmdline: /" >> /var/log/egpu-generic.log' >/dev/null 2>&1 || true; }
+SLEEP_ROUTE=$ST/generic-sleep-route
+# A dock can report hotplug before resume takes the lock. A session started at boot need not have a MOVED mark.
+game_route(){
+  local pid port pick outputs display fd
+  [[ $vendor == amd || $vendor == intel ]] && [[ $card =~ ^card[0-9]+$ ]] || return 1
+  [ ! -e "$PENDING" ] && [ ! -e "$DMODE" ] && grep -qsxF "$bdf" "$MARK" || return 1
+  [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] || return 1
+  pid=$(pgrep -u "$U" -x 'gamescope(-wl)?') && [[ $pid =~ ^[0-9]+$ ]] || return 1
+  port=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^OUTPUT_CONNECTOR=//p')
+  port=${port%%,*}
+  pick=$(cat /var/lib/nvegpu/game-screen 2>/dev/null)
+  outputs=$(egpu_connected_outputs "$card")
+  [ -n "$outputs" ] || return 1
+  if [[ $port =~ ^eDP-[0-9]+$ && $pick == "$port" ]]; then
+    local panels=(/sys/class/drm/card*-"$port")
+    [ "${#panels[@]}" = 1 ] && grep -qsx connected "${panels[0]}/status" || return 1
+    display=${panels[0]##*/}
+    display=${display%%-*}
+  elif [[ $port =~ ^(DP|HDMI-A)-[0-9]+$ && ( -z $pick || $pick == "$port" ) ]] &&
+       grep -qxF "$port" <<< "$outputs"; then
+    display=$card
+  else
+    return 1
+  fi
+  for fd in /proc/"$pid"/fd/*; do
+    [ "$fd" -ef "/dev/dri/$display" ] || continue
+    printf '%s\n' "$pid $bdf $card $vendor $display $port $pick" "$outputs"
+    stat -Lc %i "/proc/$pid" "/sys/class/drm/$card" "/dev/dri/$card"
+    return
+  done
+  return 1
+}
+# CLOCK_MONOTONIC excludes suspended time and bounds the guard even if the resume hook fails.
+awake_seconds(){ /usr/bin/python3 -I -c 'import time; print(int(time.monotonic()))'; }
+same_sleep_route(){
+  local started now route
+  [ -s "$SLEEP_ROUTE" ] && read -r started < "$SLEEP_ROUTE" && [[ $started =~ ^[0-9]+$ ]] || return 1
+  now=$(awake_seconds) && (( now >= started && now - started < 60 )) || return 1
+  route=$(game_route) && [ "$route" = "$(tail -n +2 "$SLEEP_ROUTE")" ]
+}
 session_on_card(){ local p; for p in $(pgrep -x 'gamescope(-wl)?') $(pgrep -U "$U" -x kwin_wayland); do
     ls -l "/proc/$p/fd" 2>/dev/null | grep -qE "/dev/dri/$1\$" && return 0; done; return 1; }
 # The running desktop draws on card $1: first in the GPU list KWin started with, no other render node pinned, and the card
@@ -270,6 +310,10 @@ bringup|attach)
   [ "$vendor" = amd ] && { amd_tune "$bdf"; start_keeper; }
   out=""; for _ in $(seq 1 15); do out=$(egpu_connected_outputs "$card" | head -1); [ -n "$out" ] && break; sleep 2; done
   log "$vendor eGPU $bdf ($card) link x$(cat /sys/bus/pci/devices/$bdf/current_link_width 2>/dev/null) output=${out:-none}"
+  if [ "$verb" = attach ] && [ "$manual" = 0 ] && [ -z "$force" ] && same_sleep_route; then
+    log "same Game Mode session and dock after sleep, skipping automatic restart"
+    exit 0
+  fi
   echo "$bdf" > $MARK; mkdir -p /var/lib/nvegpu; : > $SEEN
   [ -n "$out" ] || { log "no display on the eGPU: it stays available for rendering (DRI_PRIME), session untouched"; exit 0; }
   if game_mode; then touch $MOVED; exec 9>&-
@@ -354,7 +398,12 @@ presleep)
   # the tuning held froze the machine during a game and was slow to wake outside one (Legion Go 1 + RX 6800 XT, 0.7.185).
   # The resume step puts the tuning and the keeper back.
   systemctl stop egpu-amd-tune-keeper.service >/dev/null 2>&1 || true
-  read -r bdf vendor card < <(egpu_find) || exit 0; [ "$vendor" = amd ] || exit 0
+  rm -f "$SLEEP_ROUTE"
+  read -r bdf vendor card < <(egpu_find) || exit 0
+  if route=$(game_route) && started=$(awake_seconds); then
+    printf '%s\n' "$started" "$route" > "$SLEEP_ROUTE"
+  fi
+  [ "$vendor" = amd ] || exit 0
   D=/sys/bus/pci/devices/$bdf
   echo auto > "$D/power_dpm_force_performance_level" 2>/dev/null
   idx=$(awk '/BOOTUP_DEFAULT/{gsub(/[^0-9]/,"",$1); print $1; exit}' "$D/pp_power_profile_mode" 2>/dev/null)
