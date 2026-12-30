@@ -41,19 +41,70 @@ case "$want" in
     # AMD / Intel install: "-M amdgpu" opens the FIRST amdgpu card, which is the AMD eGPU, so the panel's CRTC was never
     # switched off and the panel stayed lit (amdgpu ignores bl_power and keeps a minimum backlight at 0; Legion Go S +
     # RX 9070 XT report). Address the panel's own card by its PCI id there. NVIDIA installs: unchanged.
+    # A nonzero brightness is intentional while the Gamescope helper holds
+    # eDP off. Do not overwrite it or leave a second CRTC job behind.
+    amd_foreground(){
+      local sid state
+      sid=$(loginctl show-seat seat0 -p ActiveSession --value 2>/dev/null) && [ -n "$sid" ] || return 1
+      [ -z "$guard_sid" ] || [ "$sid" = "$guard_sid" ] || return 1
+      guard_sid=$sid
+      state=$(loginctl show-session "$sid" -p Type -p VTNr -p Active 2>/dev/null) || return 1
+      grep -qxE 'Type=(wayland|x11)' <<< "$state" && grep -qx Active=yes <<< "$state" &&
+        grep -qsx "tty$(sed -n 's/^VTNr=//p' <<< "$state")" /sys/class/tty/tty0/active
+    }
+    amd_watch_requested(){
+      local helper=/usr/local/sbin/egpu-crtc-off.py output
+      [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+        [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
+        grep -qs -- '--amd-pair' "$helper" &&
+        timeout 2 /usr/bin/python3 -I "$helper" --amd-pair host "$PC" || return 1
+      amd_foreground || exit 0
+      if grep -qsx Off "$c/dpms" && grep -qsx disabled "$c/enabled"; then
+        echo "${c##*/} already disabled"
+        exit 0
+      fi
+      [ -n "${EGPU_AMD_WATCH:-}" ] || return 1
+      [[ $EGPU_AMD_WATCH =~ ^card[0-9]+-(DP|HDMI-A)-[0-9]+$ ]] || exit 0
+      local ext=/sys/class/drm/$EGPU_AMD_WATCH
+      timeout 2 /usr/bin/python3 -I "$helper" --amd-pair dock "${EGPU_AMD_WATCH%%-*}" &&
+        grep -qsx connected "$ext/status" && grep -qsx enabled "$ext/enabled" &&
+        grep -qsx On "$ext/dpms" && grep -qsx enabled "$c/enabled" || exit 0
+      # Never run the legacy CRTC fallback with another active output.
+      [ ! -e /run/nvegpu/gm-detach-pending ] || exit 0
+      for output in /sys/class/drm/"$PC"-*; do
+        [ "$output" = "$c" ] && continue
+        grep -qsx enabled "$output/enabled" && exit 0
+      done
+      return 0
+    }
     MT="-M amdgpu"
     [ "$(cat /sys/class/drm/$PC/device/vendor 2>/dev/null)" = 0x8086 ] && MT="-D pci:$(basename "$(readlink -f /sys/class/drm/$PC/device)")"   # Intel host
     [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] && MT="-D pci:$(basename "$(readlink -f /sys/class/drm/$PC/device)")"
     crtc_off() {
       local id crtc
       [ -e /run/egpu-touchpad-picture ] && return 0   # the touchpad lit its picture meanwhile: leave it
-      id=$(modetest $MT -c 2>/dev/null | awk '/eDP-1/{print $1; exit}')
+      if [ "$#" = 1 ]; then
+        id=$1
+      else
+        id=$(modetest $MT -c 2>/dev/null | awk '/eDP-1/{print $1; exit}')
+      fi
       for crtc in $(modetest $MT -p 2>/dev/null | awk '/^CRTCs:/{f=1;next}/^Planes:/{f=0}f&&/^[0-9]/&&$2!=0{print $1}'); do
+        [ -z "$guard_sid" ] || amd_foreground || exit 0
         python3 /usr/local/sbin/egpu-crtc-off.py /dev/dri/$PC "$crtc" >/dev/null 2>&1
       done
+      [ -z "$guard_sid" ] || amd_foreground || exit 0
       [ -n "$id" ] && modetest $MT -w "$id":DPMS:3 >/dev/null 2>&1
     }
-    if [ "$OWNED" = 0 ]; then crtc_off
+    guard_sid=""
+    if amd_watch_requested; then
+      [ "$OWNED" = 0 ] || exit 0
+      panel_id=$(cat "$c/connector_id" 2>/dev/null)
+      [[ $panel_id =~ ^[0-9]+$ ]] || exit 0
+      crtc_off "$panel_id"
+      [ ! -e /run/nvegpu/gm-detach-pending ] && grep -qsx On "$c/dpms" || exit 0
+    elif [ -n "${EGPU_AMD_WATCH:-}" ]; then
+      exit 0  # The pair disappeared during the wake check.
+    elif [ "$OWNED" = 0 ]; then crtc_off
     else
       # Owned right now (e.g. for a moment after waking from sleep): the backlight below darkens it, but the console
       # stays on the panel underneath and lights up as soon as anything restores the brightness (Steam does after its
@@ -63,6 +114,7 @@ case "$want" in
     # "off" must mean DARK, not merely "no picture": if anything leaves the CRTC on (a stale mode from the previous
     # session, the console) the panel sits lit and black. So the backlight is powered down AND driven to zero, with the
     # old level remembered for "on". bl_power alone was not enough on a real device.
+    [ -z "$guard_sid" ] || amd_foreground || exit 0
     mkdir -p /run/nvegpu
     # checked again here: Game Mode start runs this while the touchpad lights its picture, and the check above came
     # too early (picture lit for half a second, then this wrote 0 over it, 2026-11-11)

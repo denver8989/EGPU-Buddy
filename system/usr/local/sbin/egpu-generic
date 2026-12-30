@@ -49,6 +49,20 @@ SEEN=/var/lib/nvegpu/egpu-seen; DROPS=/var/lib/nvegpu/generic-drops; TB3N22=/var
 # (keep-tuned runs for as long as the eGPU is attached: it never takes the lock, or every attach / detach would be skipped)
 [ "$verb" = keep-tuned ] || [ "$verb" = presleep ] || [ "$verb" = devcoredump ] || [ "$verb" = panel-watch ] || { exec 9>/run/egpu-generic.lock; if [ "$verb" = resume ] || [ "$verb" = rebar ]; then flock -w 60 9; else flock -n 9; fi; } || { log "another instance running — skip"; exit 0; }
 
+# eDP can be off with nonzero brightness while the session helper holds it.
+amd_pair(){
+  local helper=/usr/local/sbin/egpu-crtc-off.py
+  [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
+    grep -qs -- '--amd-pair' "$helper" &&
+    timeout 2 /usr/bin/python3 -I "$helper" --amd-pair dock "$1"
+}
+amd_needs_fallback(){
+  local ext=/sys/class/drm/$2-$3
+  [ ! -e "$DMODE" ] && [ ! -e "$PENDING" ] && [ ! -e /run/egpu-touchpad-picture ] &&
+    [ "$(pgrep -n -x 'gamescope(-wl)?')" = "$1" ] &&
+    grep -qsx connected "$ext/status" && grep -qsx enabled "$ext/enabled" &&
+    grep -qsx On "$ext/dpms" && grep -qsx On /sys/class/drm/card*-eDP-*/dpms
+}
 game_mode(){ pgrep -x 'gamescope(-wl)?' >/dev/null 2>&1 || as_deck systemctl --user is-active gamescope-session.target >/dev/null 2>&1; }
 igpu_card(){ basename "$(ls -d /sys/bus/pci/devices/"$(egpu_igpu_bdf)"/drm/card[0-9]* 2>/dev/null | head -1)"; }
 render_of(){ ls "/sys/class/drm/$1/device/drm" 2>/dev/null | grep -m1 renderD; }
@@ -335,6 +349,18 @@ resume)
   # That wake is an NVIDIA workaround for a link that does not re-train; the NVIDIA path keeps it.)
   g=$(pgrep -n -x 'gamescope(-wl)?') || exit 0
   oc=$(tr '\0' '\n' </proc/$g/environ 2>/dev/null | sed -n 's/^OUTPUT_CONNECTOR=//p'); case "${oc%%,*}" in ""|"*"|eDP-*) exit 0 ;; esac
+  if amd_pair "$card"; then
+    # Avoid a second CRTC job while the user helper reacquires the panel.
+    [[ ${oc%%,*} =~ ^(DP|HDMI-A)-[0-9]+$ ]] || exit 0
+    [ ! -e "$DMODE" ] && [ ! -e "$PENDING" ] || exit 0
+    if grep -qsx Off /sys/class/drm/card*-eDP-*/dpms &&
+       grep -qsx disabled /sys/class/drm/card*-eDP-*/enabled; then
+      log "resume: eDP already disabled, skipping brightness watchdog"
+      exit 0
+    fi
+    systemd-run --no-block --collect --unit="egpu-panel-watch-$(date +%s)" "$0" panel-watch "$g" "$card" "${oc%%,*}" >/dev/null 2>&1 || true
+    exit 0
+  fi
   /usr/local/sbin/egpu-panel off >/dev/null 2>&1 && log "resume: handheld panel off again (Game Mode on ${oc%%,*})"
   # ...and kept off: Steam restores the screen brightness a few seconds after a wake, which lit the panel again while
   # Game Mode was on the TV (Legion Go S + RX 9070 XT, report UK8NJW). 30 s, a brightness above 0 is taken back.
@@ -343,6 +369,18 @@ resume)
   systemd-run --no-block --collect --unit="egpu-panel-watch-$(date +%s)" "$0" panel-watch >/dev/null 2>&1 || true
   ;;
 panel-watch)
+  if [ "$#" = 4 ]; then
+    [[ $2 =~ ^[0-9]+$ && $3 =~ ^card[0-9]+$ && $4 =~ ^(DP|HDMI-A)-[0-9]+$ ]] || exit 0
+    amd_pair "$3" || exit 0
+    # Give the session helper time to recover. Never leave a delayed CRTC
+    # retry running beyond this watchdog or across a session change.
+    for _ in $(seq 10); do
+      sleep 3
+      amd_needs_fallback "$2" "$3" "$4" && amd_pair "$3" || exit 0
+      EGPU_AMD_WATCH="$3-$4" /usr/local/sbin/egpu-panel off >/dev/null 2>&1
+    done
+    exit 0
+  fi
   exec 9>&-; for _ in $(seq 30); do sleep 1; [ -e /run/egpu-touchpad-picture ] && exit 0
     for b in /sys/class/backlight/*/brightness; do [ "$(cat "$b" 2>/dev/null)" -gt 0 ] 2>/dev/null || continue
       /usr/local/sbin/egpu-panel off >/dev/null 2>&1; log "resume: the panel was lit again after the wake: off"; break; done
@@ -396,6 +434,10 @@ detach)
   trap 'rm -f $PENDING $DMODE' EXIT
   date +%s > $PENDING; as_deck touch $DMODE; status DETACHING "Moving the session to the handheld screen. Do not unplug."
   log "start: $bdf ($card)"
+  if amd_pair "$card" && compgen -G '/run/nvegpu/panel-brightness.*' >/dev/null; then
+    # Undo an earlier brightness fallback before switching back to the APU.
+    /usr/local/sbin/egpu-panel on >/dev/null 2>&1 || true
+  fi
   clear_boot_vga; user_env_igpu
   # The restarted session must not open the eGPU again. Mesa enumerates (and keeps open) every AMD/Intel render node no
   # matter which device is selected (Legion Go S + RX 9070 XT report: new gamescope and steam on the eGPU -> abort), so
