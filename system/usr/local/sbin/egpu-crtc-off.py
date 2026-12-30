@@ -2,15 +2,27 @@
 # Disable a DRM CRTC with the legacy SETCRTC ioctl (fb_id=0, no connectors) as DRM master.
 # Usage: egpu-crtc-off.py /dev/dri/card1 <crtc_id>|all|list   (all = every CRTC of that card; list = print them)
 import ctypes, fcntl, os, sys, struct
+from collections import namedtuple
 from contextlib import contextmanager
 
-# One connected eDP on a non-removable amdgpu card and one AMD dock.
-# Share the same decision across Gamescope, resume and detach.
-def amd_pair():
+DrmPair = namedtuple("DrmPair", "panel host dock host_driver dock_driver")
+
+
+def drm_driver(card):
+    device = card / "device"
+    vendor = (device / "vendor").read_text().strip()
+    drivers = [line.removeprefix("DRIVER=") for line in (device / "uevent").read_text().splitlines()
+               if line.startswith("DRIVER=")]
+    if len(drivers) != 1:
+        return
+    driver = drivers[0]
+    if (vendor, driver) in {("0x1002", "amdgpu"), ("0x8086", "i915"), ("0x8086", "xe")}:
+        return driver
+
+
+def drm_pair():
     import re
     from pathlib import Path
-    if not amd_install():
-        return
     drm = Path("/sys/class/drm")
     try:
         panels = list(drm.glob("card*-eDP-*"))
@@ -27,16 +39,24 @@ def amd_pair():
                 docks.append(card)
         if len(docks) != 1 or docks[0] == host:
             return
-        for card in (host, docks[0]):
-            if ((card/"device/vendor").read_text().strip() != "0x1002" or
-                    "DRIVER=amdgpu" not in (card/"device/uevent").read_text().splitlines()):
-                return
-        return panels[0], docks[0]
+        dock = docks[0]
+        host_driver, dock_driver = drm_driver(host), drm_driver(dock)
+        if host_driver and dock_driver:
+            return DrmPair(panels[0], host, dock, host_driver, dock_driver)
     except OSError:
         return
 
 
-def amd_install():
+def enabled_pair():
+    if not generic_install():
+        return
+    pair = drm_pair()
+    # Intel stays on the existing path until hardware validation.
+    if pair and pair.host_driver == pair.dock_driver == "amdgpu":
+        return pair
+
+
+def generic_install():
     from pathlib import Path
     try:
         config = Path("/etc/nv-egpu-buddy")
@@ -218,6 +238,20 @@ def amd_clear_pq(lib, fd, conn, still_safe):
         lib.drmSetClientCap(fd, atomic, 0)  # restore legacy DPMS on this file descriptor
 
 
+def clear_retained_color(driver, lib, fd, conn, output, still_safe):
+    if driver != "amdgpu":
+        return
+    import subprocess
+    try:
+        cleared = amd_clear_pq(lib, fd, conn, still_safe)
+        if cleared is not None:
+            print("Buddy DP: AMD PQ reset", output, cleared, flush=True)
+        else:
+            print("Buddy DP: AMD PQ reset skipped (state mismatch)", flush=True)
+    except (OSError, subprocess.SubprocessError, AttributeError) as error:
+        print("Buddy DP: AMD PQ reset skipped", error, flush=True)
+
+
 def dock_dpms_property(lib, fd, conn, port):
     """Read DPMS on the exact dock fd. SteamOS modetest can select the APU instead."""
     u32, integer = ctypes.c_uint32, ctypes.c_int
@@ -291,10 +325,11 @@ def game_session():
     return foreground
 
 
-def amd_external_session(drm, panel, rx, invocation, read, cmd, active, foreground, running):
+def drm_external_session(drm, pair, invocation, read, cmd, active, running):
     """Blank one retained DP frame only while this Gamescope owns the panel."""
     import re, select, signal, subprocess, time
     from pathlib import Path
+    panel, dock = pair.panel, pair.dock
     name = panel.name.split("-", 1)[1]
     pick = Path("/var/lib/nvegpu/game-screen")
     pending = Path("/run/nvegpu/gm-detach-pending")
@@ -304,7 +339,7 @@ def amd_external_session(drm, panel, rx, invocation, read, cmd, active, foregrou
         # CLOCK_BOOTTIME includes suspend even when both screens wake between polls.
         return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
     def connected():
-        return [p.parent for p in drm.glob(rx.name+"-*/status") if read(p) == "connected"]
+        return [p.parent for p in drm.glob(dock.name+"-*/status") if read(p) == "connected"]
     outputs = connected()
     if len(outputs) != 1:
         return
@@ -313,8 +348,8 @@ def amd_external_session(drm, panel, rx, invocation, read, cmd, active, foregrou
     conn = read(ext/"connector_id")
     if not re.fullmatch(r"DP-[0-9]+", port) or not conn.isdigit() or not active(ext):
         return
-    node = "/dev/dri/" + rx.name
-    bdf = (rx/"device").resolve().name
+    node = "/dev/dri/" + dock.name
+    bdf = (dock/"device").resolve().name
     for _ in range(40):
         if not active(ext):
             return
@@ -358,7 +393,7 @@ def amd_external_session(drm, panel, rx, invocation, read, cmd, active, foregrou
             if not prop_id:
                 return
             if (lib.drmIsMaster(fd) != 1 or stopped or not active(panel) or not active(ext)
-                    or amd_pair() != (panel, rx) or connected() != [ext] or read(ext/"connector_id") != conn
+                    or enabled_pair() != pair or connected() != [ext] or read(ext/"connector_id") != conn
                     or read(pick) != name or pending.exists() or watch.poll(0)):
                 return
             before = sleep_time()
@@ -366,20 +401,12 @@ def amd_external_session(drm, panel, rx, invocation, read, cmd, active, foregrou
                 return
             try:
                 print("Buddy DP: off", ext.name, flush=True)
-                # Clear leftover Gamescope transforms while DP is dark and we still own RX.
-                try:
-                    def still_safe():
-                        return (not stopped and not watch.poll(0) and active(panel)
-                                and amd_pair() == (panel, rx) and (rx/"device").resolve().name == bdf
-                                and not pending.exists() and read(pick) == name and connected() == [ext]
-                                and read(ext/"connector_id") == conn and read(ext/"dpms") == "Off")
-                    cleared = amd_clear_pq(lib, fd, int(conn), still_safe)
-                    if cleared is not None:
-                        print("Buddy DP: AMD PQ reset", ext.name, cleared, flush=True)
-                    else:
-                        print("Buddy DP: AMD PQ reset skipped (state mismatch)", flush=True)
-                except (OSError, subprocess.SubprocessError, AttributeError) as error:
-                    print("Buddy DP: AMD PQ reset skipped", error, flush=True)
+                def still_safe():
+                    return (not stopped and not watch.poll(0) and active(panel)
+                            and enabled_pair() == pair and (dock/"device").resolve().name == bdf
+                            and not pending.exists() and read(pick) == name and connected() == [ext]
+                            and read(ext/"connector_id") == conn and read(ext/"dpms") == "Off")
+                clear_retained_color(pair.dock_driver, lib, fd, int(conn), ext.name, still_safe)
                 recheck = False
                 while not stopped and not watch.poll(400):
                     if pending.exists() or read(ext/"status") != "connected" or read(pick) != name:
@@ -401,14 +428,14 @@ def amd_external_session(drm, panel, rx, invocation, read, cmd, active, foregrou
             os.close(fd)
         while recheck and running() and not stopped and not watch.poll(400):
             if (pending.exists() or read(pick) != name or read(ext/"status") != "connected"
-                    or read(ext/"connector_id") != conn or (rx/"device").resolve().name != bdf):
+                    or read(ext/"connector_id") != conn or (dock/"device").resolve().name != bdf):
                 return
             if active(panel) and active(ext):
                 return True
     finally:
         os.close(handle)
 
-def amd_panel_session():
+def drm_panel_session():
     import re, subprocess, time
     from pathlib import Path
     if os.geteuid() == 0:
@@ -440,18 +467,16 @@ def amd_panel_session():
     def active(ext):
         return (running() and foreground() and read(ext/"status") == "connected"
                 and read(ext/"enabled") == "enabled" and read(ext/"dpms") == "On")
-    pair = amd_pair()
+    pair = enabled_pair()
     if not pair:
         return
     foreground = game_session()
     if not foreground:
         return
-    panel, dock = pair
-    apu = drm / panel.name.split("-")[0]
+    panel, dock, apu = pair.panel, pair.dock, pair.host
     if sys.argv[1:] == ["--amd-external"]:
         try:
-            while amd_external_session(drm, panel, dock, invocation, read, cmd, active,
-                                       foreground, running):
+            while drm_external_session(drm, pair, invocation, read, cmd, active, running):
                 pass
         except (OSError, subprocess.SubprocessError, IndexError) as error:
             print("Buddy DP: skipped", error, flush=True)
@@ -483,7 +508,7 @@ def amd_panel_session():
             port = re.findall(r"selecting connector (\S+)", lines)[-1]
             if not re.fullmatch(r"(DP|HDMI-A)-[0-9]+", port):
                 continue
-            if gpu != dock.name or amd_pair() != pair:
+            if gpu != dock.name or enabled_pair() != pair:
                 return
             ext = drm/(gpu+"-"+port)
             if not active(ext) or read(panel/"dpms") != "On":
@@ -500,7 +525,7 @@ def amd_panel_session():
                 continue
             if not foreground():
                 continue
-            if not active(ext) or amd_pair() != pair or (apu/"device").resolve().name != bdf:
+            if not active(ext) or enabled_pair() != pair or (apu/"device").resolve().name != bdf:
                 return
             if read(panel/"connector_id") != conn or read(panel/"dpms") != "On":
                 continue
@@ -537,14 +562,13 @@ def amd_panel_session():
     print("Buddy panel: no further attempts",flush=True)
 
 if sys.argv[1:2] == ["--amd-pair"]:
-    pair = amd_pair()
+    pair = enabled_pair()
     if not pair or len(sys.argv) != 4:
         sys.exit(1)
-    panel, dock = pair
-    sys.exit(0 if sys.argv[2:] in (["host", panel.name.split("-")[0]], ["dock", dock.name]) else 1)
+    sys.exit(0 if sys.argv[2:] in (["host", pair.host.name], ["dock", pair.dock.name]) else 1)
 
 if sys.argv[1:] in (["--amd-session"], ["--amd-external"]):
-    amd_panel_session()
+    drm_panel_session()
     sys.exit(0)
 
 dev, crtc = sys.argv[1], sys.argv[2]
@@ -555,8 +579,8 @@ if hold:
     if (os.geteuid() == 0 or not crtc.isdigit() or not stat.S_ISFIFO(os.fstat(0).st_mode)
             or not re.fullmatch(r"/dev/dri/card[0-9]+", dev)):
         sys.exit(1)
-    pair = amd_pair()
-    if not pair or pair[0].name.split("-")[0] != Path(dev).name:
+    pair = enabled_pair()
+    if not pair or pair.host.name != Path(dev).name:
         sys.exit(1)
     foreground = game_session()
     if not foreground or not foreground():
@@ -584,7 +608,7 @@ try:
     fcntl.ioctl(fd, DRM_IOCTL_SET_MASTER)
     if hold:
         # Recheck after acquiring DRM master in case routing changed during spawn.
-        panel = pair[0]
+        panel = pair.panel
         conn = int((panel/"connector_id").read_text())
         if (panel_crtc(ctypes.CDLL("libdrm.so.2"), fd, conn, panel.name.split("-", 1)[1]) != int(crtc)
                 or not foreground()):

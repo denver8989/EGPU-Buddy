@@ -571,6 +571,51 @@ panel(){ echo "$1" >> "$HOME/calls"; }
         self.write(self.dock + "-HDMI-A-1/status", "connected")
         self.assertEqual(self.external(), [])
 
+    def probe(self):
+        scope = {}
+        with patch.object(sys, "argv", ["test", "--amd-pair", "dock", "card7"]), self.assertRaises(SystemExit) as result:
+            exec(self.redirect(HELPER.read_text()), scope)
+        self.assertIn(result.exception.code, (0, 1))
+        return scope, result.exception.code == 0
+
+    def test_driver_detection_and_activation(self):
+        drivers = {"amdgpu": "0x1002", "i915": "0x8086", "xe": "0x8086"}
+        for host in drivers:
+            for dock in drivers:
+                with self.subTest(host=host, dock=dock):
+                    for card, driver in ((self.apu, host), (self.dock, dock)):
+                        self.write(card + "/device/vendor", drivers[driver])
+                        self.write(card + "/device/uevent", "DRIVER=" + driver)
+                    scope, enabled = self.probe()
+                    pair = scope["drm_pair"]()
+                    self.assertEqual((pair.host_driver, pair.dock_driver), (host, dock))
+                    self.assertEqual(enabled, host == dock == "amdgpu")
+                    if not enabled:
+                        self.assertEqual(self.external(), [])
+                        self.simulate()
+                        self.assertFalse(self.children)
+
+    def test_unknown_or_inconsistent_driver(self):
+        for vendor, event in (("0x10de", "DRIVER=nvidia"), ("0x1002", "DRIVER=xe"),
+                              ("0x8086", "DRIVER=amdgpu"), ("0x8086", "DRIVER=i915\nDRIVER=xe"),
+                              ("0x1002", "DRIVER=vfio-pci"), ("0x8086", "")):
+            with self.subTest(vendor=vendor, event=event):
+                self.write(self.dock + "/device/vendor", vendor)
+                self.write(self.dock + "/device/uevent", event)
+                scope, enabled = self.probe()
+                self.assertFalse(enabled)
+                self.assertIsNone(scope["drm_pair"]())
+
+    def test_pq_cleanup_requires_amdgpu_dock(self):
+        scope, _ = self.probe()
+        clear = scope["amd_clear_pq"] = Mock(return_value=True)
+        for driver in ("i915", "xe", "nvidia", None):
+            scope["clear_retained_color"](driver, None, 53, 103, "DP-8", None)
+        clear.assert_not_called()
+        with contextlib.redirect_stdout(io.StringIO()):
+            scope["clear_retained_color"]("amdgpu", None, 53, 103, "DP-8", None)
+        clear.assert_called_once_with(None, 53, 103, None)
+
     def test_external_scope(self):
         for path, value in [("etc/nv-egpu-buddy/track", "nv-gpu-buddy"),
                             (self.apu + "/device/uevent", "DRIVER=radeon"),
