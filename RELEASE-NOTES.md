@@ -1,3 +1,11 @@
+0.7.326 — Bazzite: the current NVIDIA drivers, and NVIDIA settings that work in Game Mode.
+
+- New: the main driver 620.73.04 and the beta 620.85.02 are now available on Bazzite. A device on 615 is offered the switch in Game Mode; if the new driver does not come up, the previous one is put back. Tested in a Bazzite container, not yet on a Bazzite handheld. (Bazzite, NVIDIA eGPUs.)
+- Fixed: Smooth Motion, Reflex and the other NVIDIA settings did nothing in Game Mode. Reflex is for Vulkan games. (Bazzite, NVIDIA eGPUs.)
+- Fixed: the handheld's screen could stay lit but black while Game Mode ran on the TV. (Bazzite, NVIDIA eGPUs.)
+- Fixed: a support report could stop halfway because of one unreadable character in a log. (Everyone.)
+- Thank you to SilverplayerX for the report.
+
 0.7.325 — AMD and Intel eGPUs: no more needless desktop restart, and one screen at a time stays the rule.
 
 - Fixed: turning the monitor off and on, or reconnecting it, could log you out of the desktop although it was already running on the eGPU. (AMD and Intel eGPUs.)

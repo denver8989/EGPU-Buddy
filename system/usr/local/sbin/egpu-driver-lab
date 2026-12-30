@@ -49,6 +49,34 @@ def recipe():
             return d, ver, order
     raise SystemExit("EGPU Buddy's driver recipes were not found (update EGPU Buddy)")
 
+def bazzite():
+    """Bazzite has no compiler and no kernel headers: its driver is built in a Fedora container, here too (as the user)."""
+    try: t = open("/etc/os-release").read().lower()
+    except OSError: return False
+    return "bazzite" in t and os.path.exists(BZ_LIB + "/build-modules.sh") and bool(shutil.which("podman"))
+BZ_LIB = "/usr/local/lib/egpu-buddy/bazzite"
+
+def container_build(pkg, tarball):
+    """The same container build egpu-bazzite-driver runs (modules only), from a finished recipe: (ok, modules, log tail)."""
+    k = os.uname().release; w = os.path.join(LAB, "work", "container"); os.makedirs(w, exist_ok=True)
+    shutil.copy(tarball, w); ver = re.search(r"^pkgver=(\S+)", open(os.path.join(pkg, "PKGBUILD")).read(), re.M)[1]
+    r = subprocess.run([sys.executable, "-I", BZ_LIB + "/fetch-kernel-devel.py", k, f"{w}/kernel-devel-{k}.rpm"], capture_output=True, text=True, errors="replace")
+    if r.returncode: return False, [], (r.stdout + r.stderr)[-1500:]
+    fed = re.search(r'^VERSION_ID="?(\d+)', open("/etc/os-release").read(), re.M)[1]
+    r = subprocess.run(["podman", "run", "--rm", "--network", "host", "--security-opt", "label=disable", "-v", f"{w}:/w", "-v", f"{pkg}:/p:ro",
+                        "-v", f"{BZ_LIB}:/b:ro", f"registry.fedoraproject.org/fedora:{fed}", "bash", "/b/build-modules.sh", k, ver], capture_output=True, text=True, errors="replace")
+    return r.returncode == 0, sorted(os.path.basename(f) for f in glob.glob(f"{w}/out/{k}/*.ko.xz")), (r.stdout + r.stderr)[-1500:] if r.returncode else ""
+
+def ensure_patch():
+    """Bazzite's image has no `patch`: Fedora's own (same release, so the same libraries) is taken from the build container once."""
+    if not bazzite() or shutil.which("patch"): return
+    b = os.path.join(LAB, "bin"); os.makedirs(b, exist_ok=True)
+    if not os.path.exists(b + "/patch"):
+        fed = re.search(r'^VERSION_ID="?(\d+)', open("/etc/os-release").read(), re.M)[1]
+        subprocess.run(["podman", "run", "--rm", "--network", "host", "--security-opt", "label=disable", "-v", f"{b}:/o", f"registry.fedoraproject.org/fedora:{fed}",
+                        "bash", "-c", "dnf -y -q install patch >/dev/null && cp /usr/bin/patch /o/patch.new && mv /o/patch.new /o/patch"], capture_output=True, check=True)
+    os.environ["PATH"] += ":" + b
+
 def vt(v): return tuple(int(x) for x in re.findall(r"\d+", v))
 
 def versions():
@@ -56,7 +84,7 @@ def versions():
     req = urllib.request.Request("https://api.github.com/repos/NVIDIA/open-gpu-kernel-modules/tags?per_page=30", headers={"User-Agent": "EGPU-Buddy"})
     tags = [t["name"] for t in json.load(urllib.request.urlopen(req, timeout=20)) if re.fullmatch(r"\d+\.\d+(\.\d+)?", t["name"])]
     return {"baseline": base, "versions": sorted({t for t in tags if vt(t) > vt(base)}, key=vt, reverse=True)[:8],
-            "can_build": os.path.exists(f"/lib/modules/{os.uname().release}/build/Makefile") and bool(shutil.which("make"))}
+            "can_build": bazzite() or os.path.exists(f"/lib/modules/{os.uname().release}/build/Makefile") and bool(shutil.which("make"))}
 
 def fetch(ver, into):
     name = f"NVIDIA-kernel-module-source-{ver}"
@@ -164,6 +192,7 @@ def worker(ver, build):
     rep = {"version": ver, "baseline": base, "patch_set": os.path.basename(d), "patches": [], "audit": [], "build": None}
     save(state="running", version=ver, step="downloading NVIDIA's sources", report=None)
     try:
+        ensure_patch()
         shutil.rmtree(os.path.join(LAB, "work"), ignore_errors=True); os.makedirs(os.path.join(LAB, "work"))
         cand, rep["sha256"] = fetch(ver, os.path.join(LAB, "work", "cand"))
         basesrc, _ = fetch(base, os.path.join(LAB, "work", "base"))
@@ -189,7 +218,17 @@ def worker(ver, build):
         rep["audit"] = review
         if build and not blocked:
             kb = f"/lib/modules/{os.uname().release}/build"
-            if not os.path.exists(kb + "/Makefile"):
+            if bazzite() and not os.path.exists(kb + "/Makefile"):
+                if not review:   # grade A so far: the recipe first (the container builds from it), kept only when it builds
+                    save(step="writing the beta driver recipe")
+                    tb = os.path.join(LAB, f"NVIDIA-kernel-module-source-{ver}.tar.xz")
+                    try:
+                        out = make_recipe(d, ver, ported, tb); save(step="building the modules in a container (nothing is loaded)")
+                        ok, kos, tail = container_build(out, tb); rep["build"] = {"ok": ok, "modules": kos, "out": tail}
+                        if ok: rep["recipe"] = out
+                        else: shutil.rmtree(out, ignore_errors=True); blocked.append("the build failed")
+                    except Exception as ex: rep["recipe_error"] = f"{ex}"  # noqa: BLE001 (no recipe = shown, not installable)
+            elif not os.path.exists(kb + "/Makefile"):
                 rep["build"] = {"ok": False, "out": "no kernel headers for the running kernel"}; blocked.append("cannot build here (no kernel headers)")
             else:
                 save(step="building the modules against this kernel (nothing is loaded)")
@@ -205,7 +244,7 @@ def worker(ver, build):
         rep["summary"] = {"A": "applies exactly; nothing new in the lifecycle code" + ("; builds" if rep["build"] else " (not built)"),
                           "B": "applies, but the lifecycle code changed: needs a review by hand before any trial",
                           "C": "blocked: " + "; ".join(blocked)}[rep["class"]]
-        if rep["class"] == "A" and rep["build"] and rep["build"].get("ok"):   # a beta the driver switch can install
+        if rep["class"] == "A" and rep["build"] and rep["build"].get("ok") and not rep.get("recipe"):   # a beta the driver switch can install
             save(step="writing the beta driver recipe")
             try: rep["recipe"] = make_recipe(d, ver, ported, os.path.join(LAB, f"NVIDIA-kernel-module-source-{ver}.tar.xz"))
             except Exception as ex: rep["recipe_error"] = f"{ex}"  # noqa: BLE001 (no recipe = shown, not installable)
@@ -395,7 +434,7 @@ def main(a):
             if load().get("proof_state") == "running": print("the proof is already running"); return 1
             save(proof_state="running"); spawn("_proof"); print(f"Driver Lab: replaying {os.path.basename(r[-2])} -> {os.path.basename(r[-1])}"); return 0
         os.makedirs(LAB, exist_ok=True)
-        try: res = port_proof(r[-2], r[-1])
+        try: ensure_patch(); res = port_proof(r[-2], r[-1])
         except Exception as ex: res = {"error": f"{ex}"}  # noqa: BLE001
         save(proof_state="done", proof=dict(res, t=int(time.time()))); return 0
     if len(a) == 2 and a[0] == "watch" and a[1] in ("on", "off"):

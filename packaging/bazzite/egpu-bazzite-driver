@@ -3,7 +3,7 @@
 #
 # Bazzite's handheld image (bazzite-deck) has no NVIDIA driver, and /usr is read-only with no compiler. So the driver is
 # built on the device inside a Fedora container (podman) and laid over /usr as a systemd system extension:
-#   - kernel modules: NVIDIA's open module source + this project's patches (packaging/nvidia-open-egpu-615, the same
+#   - kernel modules: NVIDIA's open module source + this project's patches (packaging/nvidia-open-egpu-620 or -615, the same
 #     patch set, in the same order, as everywhere else), built against kernel-devel for EXACTLY the running kernel
 #     (fetch-kernel-devel.py: the kernel's own package registry), signed with this machine's key when Secure Boot is on;
 #   - userspace: NVIDIA's own installer, unpacked by the same vendored recipes every other system uses
@@ -15,10 +15,16 @@
 # The extension tree lives in /var/lib/nvegpu/bazzite/ext; only the link /etc/extensions/egpu-nvidia makes systemd merge
 # it, and that link exists only while the build matches this boot and can load (--guard checks it at every boot BEFORE
 # systemd-sysext merges anything). In every other case the system runs exactly as without the driver.
+# Which driver: /etc/nv-egpu-buddy/driver-dir, as on every other system (a folder name, or a Driver Lab beta's own folder);
+# absent = 615, the only one Bazzite had before 0.7.326. EGPU_DRIVER_DIR overrides it for one run (egpu-driver-trial).
 #   egpu-bazzite-driver --status | --build | --boot | --guard | --boot-ok | --enroll | --remove
+#   egpu-bazzite-driver --save | --put-back      the driver in use kept aside before a driver switch, and put back (offline)
 set -u
 . /etc/os-release 2>/dev/null; case "${ID:-} ${NAME:-}" in *[Bb]azzite*) ;; *) echo "not Bazzite"; exit 0 ;; esac
-LIB=/usr/local/lib/egpu-buddy/bazzite; PKG=$LIB/nvidia-open-egpu-615
+LIB=/usr/local/lib/egpu-buddy/bazzite
+PKG=${EGPU_DRIVER_DIR:-$(cat /etc/nv-egpu-buddy/driver-dir 2>/dev/null)}; PKG=${PKG:-nvidia-open-egpu-615}
+case "$PKG" in /*) ;; *) PKG=$LIB/$PKG ;; esac
+[ -f "$PKG/PKGBUILD" ] || { [ -z "${EGPU_DRIVER_DIR:-}" ] || { echo "no driver files in $PKG"; exit 2; }; PKG=$LIB/nvidia-open-egpu-620; }   # a beta's folder is gone: the main driver
 W=/var/lib/nvegpu/bazzite; KEYD=/var/lib/nvegpu/mok; NAME=egpu-nvidia; EXT=/var/lib/nvegpu/bazzite/ext; LINK=/etc/extensions/egpu-nvidia
 LOG=/var/log/egpu-bazzite-driver.log; MOKPW=egpubuddy; IMG="registry.fedoraproject.org/fedora:${IMG_VERSION:-${VERSION_ID:-44}}"
 EGL_PKGS="egl-wayland egl-wayland2 egl-gbm egl-x11"
@@ -35,8 +41,10 @@ key_pending(){ [ -s "$KEYD/egpu-buddy.der" ] && [ -e "$KEYD/queued" ] && ! key_e
 built(){ [ -s "$EXT/usr/lib/modules/$K/extra/nvidia/nvidia.ko.xz" ] && [ "${EGPU_DRIVER_FORCE:-0}" != 1 ] && [ "$(cat "$EXT/.egpu-version" 2>/dev/null)" = "$PV $K $(mode_now)" ] \
          && { ! sb_on || [ -e "$EXT/.signed" ]; }; }
 can_load(){ ! sb_on || key_enrolled; }
+TRIAL_LOCK=/run/egpu-driver-trial.lock
+trial_runs(){ [ -e "$TRIAL_LOCK" ] && ! flock -n "$TRIAL_LOCK" true; }   # egpu-driver-trial is switching drivers now
 merged(){ [ -L "$LINK" ] && systemd-sysext status 2>/dev/null | grep -qw "$NAME"; }
-staged_k(){ cut -d' ' -f2 "$EXT.staged/.egpu-version" 2>/dev/null; }   # the kernel a staged build is for
+staged_k(){ awk -v v="$PV" '$1 == v {print $2}' "$EXT.staged/.egpu-version" 2>/dev/null; }   # the kernel a staged build (of the driver in use) is for
 nv_loaded(){ [ -d /sys/module/nvidia ]; }
 # every removal below goes through this: a fixed prefix, never an empty or unrelated path
 drop(){ local p; for p in "$@"; do case "$p" in /var/lib/nvegpu/bazzite*) rm -rf -- "${p:?}" ;; esac; done; }
@@ -201,6 +209,7 @@ build(){ # one build at a time (install, boot, prebuild timer)
   done
   [ $ok = 1 ] || { say "the driver build failed (see $LOG); nothing was changed"; return 8; }
   if [ -d "$W/out/userspace/usr" ]; then drop "$W/userspace"; mv "$W/out/userspace" "$W/userspace"; fi
+  local o; for o in "$W"/NVIDIA-kernel-module-source-*.tar.xz "$W"/src/NVIDIA-*; do case "$o" in *"-$PV".*) ;; *) drop "$o" ;; esac; done   # another version's downloads
   local N="$EXT.new"; drop "$N"; mkdir -p "$N/usr/lib/modules/$K/extra/nvidia" "$N/usr/lib/extension-release.d"
   if [ "$mode" = full ]; then
     [ -d "$W/userspace/usr" ] || { say "no NVIDIA userspace was built"; drop "$N"; return 9; }
@@ -297,6 +306,7 @@ case "${1:---status}" in
     [ "$(mode_now)" = full ] && [ -e "$EXT/.egpu-version" ] || { note "skipped (mode $(mode_now), driver installed: $([ -e "$EXT/.egpu-version" ] && echo yes || echo no))"; exit 0; }
     [ -e "$W/auto-off2" ] && { note "skipped (driver switched off after hung boots)"; exit 0; }
     flock -n "$W/.build.lock" true || exit 0                                     # a build is running
+    trial_runs && exit 0                                                         # a driver switch: it builds by itself
     js=$(rpm-ostree status --json 2>/dev/null) || { note "rpm-ostree status failed"; exit 0; }
     nxt=$(printf '%s' "$js" | python3 -I -c '
 import json, sys
@@ -337,6 +347,24 @@ for x in d.get("deployments", []):
       else echo $(( $(cat "$STAMP" 2>/dev/null || echo 0) + 1 )) > "$STAMP"; note "no driver for the running kernel $K: building failed (try $(cat "$STAMP"))"; fi
     fi
     exit 0 ;;
+  --save)      # before a driver switch: a copy of the driver in use (a reflink on Bazzite's btrfs, no extra space)
+    [ "$(id -u)" = 0 ] || exit 1
+    [ "$(mode_now)" = full ] || { say "this Bazzite image has its own NVIDIA driver: no driver switch here"; exit 3; }
+    built || { say "the driver in use ($PV) is not built for kernel $K: nothing to keep for the way back"; exit 4; }
+    drop "$EXT.prev"; cp -a --reflink=auto "$EXT" "$EXT.prev" || { drop "$EXT.prev"; say "could not keep a copy of the driver $PV"; exit 5; } ;;
+  --put-back)  # the kept copy back in place, offline; built again only when there is no copy for this kernel (never at boot)
+    [ "$(id -u)" = 0 ] || exit 1
+    nv_loaded && { say "the NVIDIA driver is loaded: not swapped"; exit 6; }
+    mkdir -p "$W"; rm -f "$W/auto-off2"
+    if [ "$(cat "$EXT.prev/.egpu-version" 2>/dev/null)" = "$PV $K full" ]; then
+      rm -f "$LINK"; systemd-sysext refresh >>"$LOG" 2>&1
+      systemd-sysext status 2>/dev/null | grep -qw "$NAME" && { say "the new driver could not be taken out of the running system"; ln -sfn "$EXT" "$LINK"; exit 7; }
+      drop "$EXT" "$EXT.staged"; mv "$EXT.prev" "$EXT"; say "the kept driver $PV is back in place"
+    elif ! built; then
+      [ "${EGPU_OFFLINE:-0}" = 1 ] && { say "no kept copy of the driver $PV for kernel $K"; exit 8; }
+      build || exit $?
+    fi
+    activate ;;
   --stage-build) [ "${EGPU_STAGE_ONLY:-0}" = 1 ] || exit 2; build; exit $? ;;
   --boot-ok)  # the login screen started: the boot with the driver worked
     [ -L "$LINK" ] && { echo 0 > "$W/boot-attempts"; cat /proc/sys/kernel/random/boot_id > "$W/last-ok-boot" 2>/dev/null; }; exit 0 ;;
@@ -344,5 +372,5 @@ for x in d.get("deployments", []):
     rm -f "$LINK"; systemctl disable egpu-bazzite-driver-guard.service egpu-bazzite-boot-ok.service >/dev/null 2>&1
     merged || drop "$W"
     say "patched driver removed (fully gone after the next reboot)" ;;
-  *) echo "usage: $0 --status | --build | --boot | --guard | --boot-ok | --enroll | --remove"; exit 2 ;;
+  *) echo "usage: $0 --status | --build | --boot | --guard | --boot-ok | --enroll | --remove | --save | --put-back"; exit 2 ;;
 esac

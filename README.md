@@ -57,6 +57,7 @@ are supported in beta (RX 6800 XT, RX 6750 XT, RX 9070 and RX 9070 XT tested by 
   dock's lights, and core and memory clock offsets.
 - **NVIDIA driver 620 (main):** NVIDIA 620.73.04 with the eGPU patches, offered once after the update on 620.70.06 / 615 / 610 machines,
   with an automatic return to the driver before it if it fails. Beta: 620.85.02 through the Driver Lab.
+  On Bazzite too since 0.7.326 (from 615; not yet confirmed on a Bazzite handheld).
 - **Beta (Driver Lab):** with the release watch on, every new NVIDIA driver is checked daily and shown as the beta in Setup & updates.
 - **Keeps itself working:** Decky restarts if it stops, and the setup repairs itself after OS updates.
 - **Release notes when updating:** "What's new" in the plugin and in the desktop app's Update window, straight from

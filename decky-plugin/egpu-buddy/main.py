@@ -269,7 +269,7 @@ def _sh(cmd, timeout=15, env=None):
     if env:
         e.update(env)
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=e)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, env=e)
         return r.returncode, r.stdout.strip(), r.stderr.strip()
     except Exception as ex:  # noqa: BLE001
         return 124, "", str(ex)
@@ -277,7 +277,7 @@ def _sh(cmd, timeout=15, env=None):
 
 def _read(path, default=""):
     try:
-        with open(path) as f:
+        with open(path, errors="replace") as f:   # a log with one broken character must not stop the support report
             return f.read().strip()
     except OSError:
         return default
@@ -824,6 +824,9 @@ TRIAL_STAGES = (("Safe Detach (", 3, "Safely detaching the eGPU"),
     ("==> Starting build()", 36, "Compiling the patched driver"), ("==> Finished making: nvidia-open-egpu", 60, "Installing the driver"),
     ("==> dkms install", 64, "Building the modules for this kernel (1-2 minutes)"), ("installed: nvidia-open-egpu-dkms", 86, "Driver installed"),
     ("== assembling the system extension", 80, "Collecting the driver files"), ("== packing the extension image", 84, "Packing the driver image"),
+    # Bazzite (egpu-bazzite-driver): one container run builds the modules and packages NVIDIA's libraries
+    ("downloading NVIDIA's module source", 6, "Downloading NVIDIA's driver source"), ("downloading kernel-devel", 8, "Downloading the kernel headers"),
+    ("building the patched NVIDIA driver", 12, "Building the driver (10-20 minutes)"), ("built the patched NVIDIA driver", 84, "Driver built"),
     ("[attempting]", 88, "Attaching the eGPU with the new driver"))
 TRIAL_REVERT = (("[reverting]", 10, "Putting the previous driver back"), ("Safe Detach (", 15, "Safely detaching the eGPU"),
     ("==> dkms install", 40, "Rebuilding the previous driver's modules (1-2 minutes)"), ("the tested driver", 80, "Previous driver back; attaching the eGPU"),
@@ -3553,7 +3556,7 @@ class Plugin:
         main, fallback, old = pv("nvidia-open-egpu-620"), pv("nvidia-open-egpu-615"), pv("nvidia-open-egpu")
         # the driver this machine is on, as the trial records it (/etc/nv-egpu-buddy/driver-dir; absent = 610)
         dd = _read("/etc/nv-egpu-buddy/driver-dir").strip()
-        cur = "beta" if dd.startswith("/var/lib/nvegpu/driver-beta/") else {"nvidia-open-egpu-620": "main", "nvidia-open-egpu-615": "fallback"}.get(dd, "old")
+        cur = "beta" if dd.startswith("/var/lib/nvegpu/driver-beta/") else {"nvidia-open-egpu-620": "main", "nvidia-open-egpu-615": "fallback"}.get(dd or ("nvidia-open-egpu-615" if IS_BAZZITE else ""), "old")   # Bazzite: absent = 615
         vn = lambda v: [int(x) for x in re.findall(r"\d+", v or "0")]
         # a beta the switch can install: the newest Driver Lab recipe (grade A, built here), newer than the main driver
         rc = sorted(glob.glob(f"{USER_HOME}/.local/state/egpu-buddy/driver-recipes/nvidia-open-egpu-[0-9]*/LAB-RECIPE.json"), key=lambda f: vn(os.path.basename(os.path.dirname(f))))
@@ -3569,7 +3572,8 @@ class Plugin:
         beta = bh.get("version", "") if dl.get("watch") and [int(x) for x in re.findall(r"\d+", bh.get("version") or "0")] > [int(x) for x in re.findall(r"\d+", main or "0")] else ""
         inst = _sh(["modinfo", "-F", "version", "nvidia"], 5)[1].strip()
         # on an older build of the main driver (620.70.06 when 620.73.04 became the main one): offered like a switch
-        upd = cur == "main" and bool(inst) and inst != main
+        # (Bazzite: the update itself builds it, and it takes over at the next restart)
+        upd = cur == "main" and bool(inst) and inst != main and not IS_BAZZITE
         # what "Return" puts back from the main driver: the build before an in-place update, else the fallback
         back = (t.get("from") if t.get("olddir") == t.get("newdir") == "nvidia-open-egpu-620" and t.get("from") else fallback) if cur == "main" else old
         tail = ""
@@ -3588,8 +3592,8 @@ class Plugin:
                 "started": int(t.get("started", "0") or 0), "progress": _trial_progress()[0], "step": _trial_progress()[1],
                 "acked": _settings().get("trial_ack", "") == t.get("started", ""),
                 # 0.7.300: 620 is the main driver; install.sh marks 610 / 615 machines and the switch is offered once, only in
-                # Game Mode on the eGPU's screen with no game running (NVIDIA install, not Bazzite: it builds its own)
-                "switch_offer": os.path.exists("/var/lib/nvegpu/driver-switch-620") and not IS_BAZZITE and not t["running"] and (cur != "main" or upd)
+                # Game Mode on the eGPU's screen with no game running (NVIDIA install; Bazzite too since 0.7.326)
+                "switch_offer": os.path.exists("/var/lib/nvegpu/driver-switch-620") and not t["running"] and (cur != "main" or upd)
                     and _installed_vendor() == "nvidia" and os.path.exists(TRIAL) and _gamescope_running() and not _game_running()
                     and os.path.exists("/sys/module/nvidia") and _gamescope_env("OUTPUT_CONNECTOR").split(",")[0] not in ("", "*")
                     and not _gamescope_env("OUTPUT_CONNECTOR").startswith("eDP")}
@@ -3618,7 +3622,7 @@ class Plugin:
         attach / health check / automatic return as a driver switch (start), or back to its normal build (not start).
         CachyOS / Arch only for now."""
         if _installed_vendor() == "amd": return {"ok": False, "message": "Not on an AMD / Intel install."}
-        if shutil.which("steamos-readonly"): return {"ok": False, "message": "Driver Lab trials are CachyOS / Arch only for now."}
+        if shutil.which("steamos-readonly") or IS_BAZZITE: return {"ok": False, "message": "Driver Lab trials are CachyOS / Arch only for now."}
         why = _trial_block() if start else ("A driver change is running." if _trial()["running"] else "" if _gamescope_running() else "Start it from Game Mode.")
         if why: return {"ok": False, "message": why}
         _spawn_root_job("driver-trial", [TRIAL, "start-lab" if start else "revert-lab"])

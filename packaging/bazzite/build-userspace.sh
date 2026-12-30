@@ -31,18 +31,24 @@ run_recipe(){ # <recipe dir> <package function> <name>
     # shellcheck disable=SC1090
     . "$R/PKGBUILD"
     [ "$pkgver" = "$V" ] || { echo "recipe $R is $pkgver, wanted $V"; exit 2; }
-    local -a srcs=("${source[@]}") sums=("${sha512sums[@]}")
-    if declare -p source_x86_64 >/dev/null 2>&1; then srcs+=("${source_x86_64[@]}"); sums+=("${sha512sums_x86_64[@]}"); fi
+    local -a srcs=("${source[@]}") sums=("${sha512sums[@]}") s256=("${sha256sums[@]}")
+    # both checksum lists stay in step with the sources (a recipe pins each file by sha512 or, since 620, sha256; never neither)
+    while [ ${#s256[@]} -lt ${#srcs[@]} ]; do s256+=(SKIP); done
+    if declare -p source_x86_64 >/dev/null 2>&1; then srcs+=("${source_x86_64[@]}"); sums+=("${sha512sums_x86_64[@]}"); s256+=("${sha256sums_x86_64[@]}"); fi
     local i u f
+    good(){ # <file> <index>
+      [ -s "$1" ] || return 1
+      case "${sums[$2]:-SKIP}" in SKIP) [ "${s256[$2]:-SKIP}" != SKIP ] && [ "$(sha256sum "$1" | cut -d' ' -f1)" = "${s256[$2]}" ] ;;
+                                  *) [ "$(sha512sum "$1" | cut -d' ' -f1)" = "${sums[$2]}" ] ;; esac; }
     for i in "${!srcs[@]}"; do
       u=${srcs[$i]}; f=${u##*/}
       case "$u" in
-        http*://*) if [ ! -s "$SRCCACHE/$f" ] || [ "$(sha512sum "$SRCCACHE/$f" | cut -d' ' -f1)" != "${sums[$i]}" ]; then
+        http*://*) if ! good "$SRCCACHE/$f" "$i"; then
                      echo "downloading $f"; curl -fsSL --retry 3 -o "$SRCCACHE/$f.part" "$u"; mv "$SRCCACHE/$f.part" "$SRCCACHE/$f"; fi
                    ln -sf "$SRCCACHE/$f" "$S/$f" ;;
         *) cp "$R/$f" "$S/$f" ;;
       esac
-      [ "$(sha512sum "$S/$f" | cut -d' ' -f1)" = "${sums[$i]}" ] || { echo "checksum mismatch: $f"; exit 3; }
+      good "$S/$f" "$i" || { echo "checksum mismatch: $f"; exit 3; }
       case "$f" in *.tar.xz|*.tar.gz|*.tar.zst|*.tar.bz2|*.tar) bsdtar -xf "$S/$f" -C "$S" ;; esac   # makepkg unpacks archives
     done
     cd "$S"; if declare -F prepare >/dev/null; then prepare; fi
