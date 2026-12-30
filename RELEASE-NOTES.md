@@ -1,3 +1,8 @@
+Unreleased — Game Mode resume with AMD and Intel eGPUs
+
+- A monitor hotplug event on wake could restart Game Mode even when the session, dock and selected screen had not changed. Buddy now skips this redundant automatic Attach. Manual Attach is unchanged.
+- On SteamOS with a Legion Go S and RX 9060 XT, Gamescope kept its PID across sleep in each of two tests with the built-in screen selected and the display changes from #20 installed. Intel eGPUs were tested in simulation only.
+
 0.7.329 — The memory access startup setting is only offered where it does something.
 
 - Improved: when `amd_iommu=off` or `iommu.passthrough=0` is set, "Direct memory access" (`iommu=pt`) is greyed out in Startup settings with the reason, and the app no longer asks about it or adds it. Tested on simulated systems. (AMD and Intel eGPUs, every system; NVIDIA unchanged.)
