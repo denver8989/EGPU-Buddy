@@ -142,6 +142,11 @@ fi
 # What counts is whether the parameters are PERSISTED in the bootloader configuration (the running kernel can have them
 # from hand-edited entries that the next kernel update regenerates without them). Written but not active = just reboot.
 KC="$ROOT/system/usr/local/sbin/egpu-kernel-cmdline"
+export EGPU_KC_VENDOR=$GPU_VENDOR   # this install's card; the saved one is only written further down
+# AMD / Intel, an update: only parameters the user already has (or agreed to) are written; the plugin asks about new ones (#19)
+if [ "$GPU_VENDOR" = amd ] && [ "$MODE" = install ] && [ -s /etc/nv-egpu-buddy/version ] && [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ]; then
+  sudo env EGPU_KC_VENDOR=amd bash "$KC" --adopt || echo "warning: could not read the kernel parameters in use"
+fi
 if bash "$KC" --written >/dev/null 2>&1; then
   bash "$KC" --check >/dev/null 2>&1 || echo "note: the kernel parameters are written; they become active with the next reboot (before plugging the eGPU in)"
 else
@@ -792,7 +797,11 @@ fi
 uown "$PERSIST"
 if [ "${CMDLINE_MISSING:-0}" = 1 ]; then
   yes=${EGPU_AUTO_YES:-}; if [ -z "$yes" ] && [ -t 0 ]; then read -rp "Write the missing kernel parameters into the bootloader configuration now? (backup kept) [y/N] " r; [ "${r,,}" = y ] && yes=1; fi
-  if [ "$yes" = 1 ]; then say "== writing the kernel parameters"; sudo /usr/local/sbin/egpu-kernel-cmdline --apply || echo "warning: could not write the kernel parameters; see docs/TECHNICAL.md 'Kernel command line'"; fi
+  if [ "$yes" = 1 ]; then say "== writing the kernel parameters"; sudo env EGPU_KC_VENDOR="$GPU_VENDOR" /usr/local/sbin/egpu-kernel-cmdline --apply || echo "warning: could not write the kernel parameters; see docs/TECHNICAL.md 'Kernel command line'"; fi
+fi
+if [ "$GPU_VENDOR" = amd ]; then   # a first install agreed to all of them; from here on a new one is asked about
+  [ -e /etc/nv-egpu-buddy/kernel-choice ] || sudo env EGPU_KC_VENDOR=amd /usr/local/sbin/egpu-kernel-cmdline --adopt || true
+  if /usr/local/sbin/egpu-kernel-cmdline --choices 2>/dev/null | grep -q ' ask$'; then echo "note: some startup settings were left as they are; the plugin asks about them (Setup & updates)"; fi
 fi
 # SteamOS has no NVIDIA driver of its own: without the extension the eGPU cannot work at all, so this is not a "done"
 if [ "${DRIVER_FAILED:-0}" = 1 ]; then say "== NOT finished: the NVIDIA driver was not built. Keep the eGPU unplugged and run the install again (needs internet)."; exit 20; fi

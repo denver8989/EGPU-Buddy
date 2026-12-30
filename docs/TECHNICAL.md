@@ -329,6 +329,10 @@ nvidia-drm.modeset=1 pci=realloc=on,hpmemsize=512M,hpmemprefsize=16G,noaer pcie_
 `hpmemprefsize=16G` reserves enough prefetchable space for the 16 GB BAR1 (ReBAR) of the eGPU on hot-plug; adjust to
 your card. `noaer` and `pcie_aspm=off` stop the USB4 link from being reset by correctable-error storms.
 
+**AMD / Intel installs:** the first install writes the parameters (without the NVIDIA one); after that an update writes only
+what is already there or what the user agreed to. The plugin asks about anything else ("Startup settings" in Setup & updates).
+The answers are in `/etc/nv-egpu-buddy/kernel-choice` (`+` agreed, `-` keep as it is). NVIDIA installs do not use this file.
+
 ### Layout
 
 ```

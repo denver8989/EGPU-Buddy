@@ -147,7 +147,8 @@ const xgmIntro = callable<[], string>("xgm_intro");   // the XG Mobile intro ani
 const xgmIntroDone = callable<[], boolean>("xgm_intro_done");   // light-effect, brightness, offset
 const XGM_COLORS: [string, string][] = [["ff0000", "Red"], ["ff6000", "Orange"], ["ffd000", "Yellow"], ["00ff40", "Green"], ["00e0ff", "Cyan"], ["0040ff", "Blue"], ["a000ff", "Purple"], ["ffffff", "White"]];
 const resetClocks = callable<[], Result>("reset_clocks");
-type Setup = { gamescope_carrying?: { from: string; to: string; started: number; try: string } | null; track?: string; machine?: string; gm_restart?: boolean; driver_building?: string; started?: number; expect?: string; driver_ready?: boolean; slow_build?: boolean; cmdline_pending?: boolean; installed_vendor?: string; egpu_on_bus?: string; untested?: string; accepted_untested?: boolean; installed_version: string; payload_version: string; needs_reboot: boolean; helpers_present: boolean; busy: boolean; step: string; rc: number | null; progress: number; can_build_driver: boolean; cmdline_missing: string; unsupported: string; log: string };
+type KernelChoice = { id: string; state: "yes" | "no" | "ask" };
+type Setup = { kernel_choices?: KernelChoice[]; gamescope_carrying?: { from: string; to: string; started: number; try: string } | null; track?: string; machine?: string; gm_restart?: boolean; driver_building?: string; started?: number; expect?: string; driver_ready?: boolean; slow_build?: boolean; cmdline_pending?: boolean; installed_vendor?: string; egpu_on_bus?: string; untested?: string; accepted_untested?: boolean; installed_version: string; payload_version: string; needs_reboot: boolean; helpers_present: boolean; busy: boolean; step: string; rc: number | null; progress: number; can_build_driver: boolean; cmdline_missing: string; unsupported: string; log: string };
 const getSetup = callable<[], Setup>("get_setup_status");
 type Conflict = { id: string; name: string; url: string; why: string; evidence: string[]; removable?: boolean };
 const getConflicts = callable<[], Conflict[]>("get_conflicts");   // other eGPU tools that change the same things
@@ -548,6 +549,55 @@ const maybeOfferAtlas8Fix = async () => {
     onCancel={() => { setAtlas8Fix(false).catch(() => {}); }} />);
 };
 
+// Startup settings (kernel parameters) on AMD / Intel installs: written only when the user agrees (GitHub #19). The backend
+// lists them (egpu-kernel-cmdline --choices); NVIDIA installs get an empty list and never see this.
+const setKernelChoices = callable<[Record<string, boolean>], Result>("set_kernel_choices");
+const KERNEL_TEXT: Record<string, [string, string]> = {
+  "pci": ["Reserve memory space for the eGPU", "Without it the eGPU may not start, or run slower."],
+  "noaer": ["Ignore small connection errors", "Stops minor errors from resetting the connection. Needs the memory space setting."],
+  "pcie_aspm=off": ["Keep the graphics card link awake", "Prevents dropouts. Can use slightly more battery."],
+  "thunderbolt.clx=0": ["Keep the USB4 connection awake", "Prevents dropouts. Can use slightly more battery."],
+  "thunderbolt.host_reset=0": ["Keep the USB4 connection at startup", "Helps the eGPU start when it is connected at power-on."],
+  "iommu=pt": ["Direct memory access", "Can be faster. Easy Anti-Cheat's system check can fail with it."],
+  "pcie_ports=native": ["Let Linux handle plugging and unplugging", "Without it, unplugging the eGPU may not be noticed."],
+  "xe.max_vfs=0": ["Intel Arc startup fix", "Without it an Intel Arc eGPU may not start."],
+};
+const KernelModal = ({ choices, ok, then, closeModal }: { choices: KernelChoice[]; ok: string; then?: () => void; closeModal?: () => void }) => {
+  const asking = choices.some((c) => c.state === "ask");
+  const rows = asking ? choices.filter((c) => c.state === "ask") : choices;
+  const [on, setOn] = useState<Record<string, boolean>>(Object.fromEntries(rows.map((c) => [c.id, c.state !== "no"])));
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
+  const save = async (v: Record<string, boolean>) => {
+    setBusy(true); setErr("");
+    const r = await setKernelChoices(v).catch((e) => ({ ok: false, message: `${e}` } as Result));
+    setBusy(false);
+    if (!r.ok) { setErr(r.message || "Could not save."); return; }
+    toaster.toast({ title: appName(), body: r.message }); closeModal?.(); then?.();
+  };
+  const off = rows.filter((c) => !on[c.id]).length;
+  return (
+    <ModalRoot closeModal={closeModal} onCancel={closeModal}>
+      <div style={{ fontSize: "20px", fontWeight: 700, marginBottom: "6px" }}>{asking ? `EGPU Buddy wants to change ${rows.length} startup setting${rows.length > 1 ? "s" : ""}` : "Startup settings"}</div>
+      <div style={{ fontSize: "13px", opacity: 0.8, marginBottom: "8px" }}>They keep the eGPU connection stable. Turn off any you do not want. Your choice is remembered for later updates and takes effect after a restart.</div>
+      {rows.map((c) => <ToggleField key={c.id} label={`${(KERNEL_TEXT[c.id] ?? [c.id])[0]}`} description={`${KERNEL_TEXT[c.id]?.[1] ?? ""} (${c.id === "pci" ? "pci=realloc=on,\u2026" : c.id === "noaer" ? "pci=\u2026,noaer" : c.id})`}
+        checked={on[c.id]} disabled={busy} onChange={(v) => setOn({ ...on, [c.id]: v })} />)}
+      {off > 0 && <div style={{ fontSize: "13px", color: "#ffc82c", margin: "8px 0" }}>{off} turned off. Without {off > 1 ? "them" : "it"} the eGPU can drop out, freeze the system or fail to start. You can change this later in Setup &amp; updates.</div>}
+      {err && <div style={{ fontSize: "13px", color: "#ff6b6b", margin: "8px 0" }}>{err}</div>}
+      <Focusable style={{ display: "flex", gap: "8px", marginTop: "12px" }}>
+        <DialogButton disabled={busy} onClick={() => save(on)}>{busy ? "Saving\u2026" : ok}</DialogButton>
+        {asking && <DialogButton disabled={busy} onClick={() => save(Object.fromEntries(rows.map((c) => [c.id, false])))}>Keep all of mine</DialogButton>}
+        <DialogButton disabled={busy} onClick={closeModal}>Cancel</DialogButton>
+      </Focusable>
+    </ModalRoot>
+  );
+};
+const getKernelAsk = callable<[], KernelChoice[]>("get_kernel_ask");
+const maybeAskKernel = async () => {   // after an update that ran by itself (or from the desktop app)
+  if (suiOpen || trialOpen) return;
+  const choices = await getKernelAsk();
+  if (choices.length) showModal(<KernelModal choices={choices} ok="Apply" />);
+};
+
 const getClawdeckOffer = callable<[], { device?: string; version?: string; url?: string; hash?: string }>("get_clawdeck_offer");
 const dismissClawdeckOffer = callable<[], Result>("dismiss_clawdeck_offer");
 let clawAsked = false;
@@ -778,8 +828,11 @@ function Content() {
         onMiddleButton={rm.length ? next : undefined} />);
     }).catch(next);
   };
+  // AMD / Intel: startup settings nobody has agreed to yet are asked about first
+  const withKernelAsk = (next: () => void) => su?.kernel_choices?.some((c) => c.state === "ask")
+    ? showModal(<KernelModal choices={su.kernel_choices} ok="Update" then={next} />) : next();
   const confirmInstall = (title: string, go: () => Promise<Result>, detachGo?: () => Promise<Result>) =>
-    withConflictCheck(() => confirmInstallNow(title, go, detachGo));
+    withKernelAsk(() => withConflictCheck(() => confirmInstallNow(title, go, detachGo)));
   const confirmInstallNow = (title: string, go: () => Promise<Result>, detachGo?: () => Promise<Result>) => {
     const needAccept = !!(su?.untested && !su.accepted_untested);
     if (detachGo && up?.needs_detach && !needAccept) {   // SteamOS with the eGPU in use: the update cannot be written until it is detached
@@ -790,7 +843,7 @@ function Content() {
     }
     const time = ` Expected time: ${su?.expect ?? "several minutes"}.` + (su?.slow_build ? " The driver is built on /home; the system partition is not touched. Keep the charger connected and the eGPU unplugged." : "") + " You can close the menu meanwhile; a notification appears when it is done.";
     const disclaimer = needAccept ? `NOT TESTED ON THIS HARDWARE: ${su!.untested!.split("\n").join("; ")}. This project was verified on Legion Go 1 and 2 and the ROG Xbox Ally X, with RTX 30 / 50 and RX 6800 XT / RX 9070 XT eGPUs, on CachyOS, SteamOS and Bazzite (TESTED.md). Here it may not work, may leave the screen dark, or may need a reboot to recover. You install and test it at your own risk.\n\n` : "";
-    showModal(<ConfirmModal strTitle={needAccept ? `${title} (untested hardware)` : title} strDescription={disclaimer + WHAT + time} strOKButtonText={needAccept ? "I accept the risk" : "Continue"}
+    showModal(<ConfirmModal strTitle={needAccept ? `${title} (untested hardware)` : title} strDescription={disclaimer + WHAT + (su?.cmdline_missing && !su.cmdline_pending ? ` Startup settings it adds: ${su.cmdline_missing.trim().split(/\s+/).join(", ")}.` : "") + time} strOKButtonText={needAccept ? "I accept the risk" : "Continue"}
       onOK={() => run(async () => { if (needAccept) await acceptUntested(); return go(); })} />);
   };
   // setup state comes from the SYSTEM, not from the last run: it is the same after closing the menu, a Decky restart or a reboot
@@ -882,7 +935,7 @@ function Content() {
           )}
           {updateReady && !su?.busy && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Version {up!.available} is available.</div></PanelSectionRow>}
           {updateReady && !su?.busy && <ReleaseNotes label={`What's new in ${up!.available}`} />}
-          {updateReady && !su?.busy && <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => up?.needs_detach ? confirmInstall(`Update to ${up!.available}`, () => updateInPlace(up!.available), () => updateDetached(up!.available)) : run(() => updateInPlace(up!.available))}>Update to {up!.available}</ButtonItem></PanelSectionRow>}
+          {updateReady && !su?.busy && <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => up?.needs_detach ? confirmInstall(`Update to ${up!.available}`, () => updateInPlace(up!.available), () => updateDetached(up!.available)) : withKernelAsk(() => run(() => updateInPlace(up!.available)))}>Update to {up!.available}</ButtonItem></PanelSectionRow>}
           {up?.state && <PanelSectionRow><div style={{ fontSize: "12px", color: up.state.includes("failed") ? "#ff6b6b" : undefined, opacity: up.state.includes("failed") ? 1 : 0.8 }}>{up.state}</div></PanelSectionRow>}
           {su?.busy && <PanelSectionRow><Progress pct={su.progress} title={(su.step.startsWith("update") || up?.state.startsWith("installing")) ? "Updating" : "Installing"} step={su.step} started={su.started} expect={su.expect} /></PanelSectionRow>}
           {su && !su.busy && su.rc === 0 && (
@@ -1115,6 +1168,7 @@ function Content() {
           </div></PanelSectionRow>
           {su?.untested && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Hardware: {su.untested.split("\n").join("; ")}. {su.accepted_untested ? "Risk notice accepted." : "Risk notice not accepted yet."}</div></PanelSectionRow>}
           {su?.cmdline_missing && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Kernel parameters not active: {su.cmdline_missing}</div></PanelSectionRow>}
+          {!!su?.kernel_choices?.length && <PanelSectionRow><ButtonItem layout="below" disabled={busy || !!su.busy} onClick={() => showModal(<KernelModal choices={su!.kernel_choices!} ok="Apply" />)}>Startup settings</ButtonItem></PanelSectionRow>}
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Reinstalls everything the first run installs. Safe to run again.</div></PanelSectionRow>
           {su?.busy && <PanelSectionRow><Progress pct={su.progress} title="Installing" step={su.step} started={su.started} expect={su.expect} /></PanelSectionRow>}
           {su && !su.busy && su.rc !== null && <PanelSectionRow><div style={{ fontSize: "12px", color: su.rc === 0 ? "#4caf50" : "#ff6b6b" }}>{su.rc === 0 ? "Finished." : `Failed (rc ${su.rc}).`}</div></PanelSectionRow>}
@@ -1596,6 +1650,7 @@ export default definePlugin(() => {
     try { await maybeShowTrial(); } catch { /* backend not up yet */ }
     try { await maybeOfferScreen(); } catch { /* backend not up yet */ }
     try { await maybeOfferSteamUi(); } catch { /* backend not up yet */ }
+    try { await maybeAskKernel(); } catch { /* backend not up yet */ }
     try { await maybeOfferClawdeck(); } catch { /* backend not up yet */ }
     try { await maybeOfferAtlas8Fix(); } catch { /* backend not up yet */ }
     try { await awakeCheck(); } catch { /* backend not up yet */ }

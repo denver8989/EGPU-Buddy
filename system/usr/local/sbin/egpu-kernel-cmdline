@@ -1,5 +1,6 @@
 #!/bin/bash
 # egpu-kernel-cmdline --check | --written | --pending | --repair | --apply [--dry-run]
+#   AMD / Intel eGPU installs: --adopt | --choices | --choose +ID -ID ...   (the user's own choice per parameter, below)
 # The kernel parameters the eGPU path needs (README "Kernel command line"), and how to persist them per bootloader.
 # --check prints the parameters missing from the RUNNING kernel (exit 1 if any). --apply writes them into the
 # bootloader config (backup kept) and regenerates it; a reboot is needed afterwards.
@@ -43,6 +44,39 @@ fi
 # puts them where steamenv_boot strips them, so we re-add them somewhere it does not touch.
 QUIET="loglevel=3 quiet splash plymouth.ignore-serial-consoles"
 MODE=${1:---check}; DRY=0; [ "${2:-}" = --dry-run ] && DRY=1
+# the parameters an apply takes out of the user's line before it adds ours
+STRIP='^(pci|nvidia-drm.modeset|pcie_aspm|thunderbolt.host_reset|thunderbolt.clx|iommu|pcie_ports)='; DROP=""
+# AMD / Intel eGPU installs (GitHub #19): nothing is written that the user has not agreed to. $CHOICE holds +ID (agreed) and
+# -ID (keep it as it is); a parameter without an entry is a question the plugin asks (--choices) and is neither written nor
+# reported as missing. No file yet = a first install: everything, as before. NVIDIA installs never read this file.
+CHOICE=/etc/nv-egpu-buddy/kernel-choice; ALL=""
+# noaer is a part of our pci=: without that one it is not written, or it would replace the user's own pci=
+ids_want(){ local i o="" p=""; for i in $1; do case "$i" in pci) p=${PCI%,noaer} ;; noaer) p="${p:+$p,noaer}" ;; *) o="$o $i" ;; esac; done
+  [ -z "$p" ] || o=" pci=$p$o"; printf '%s' "${o# }"; }
+answer(){ local w; for w in $(cat "$CHOICE" 2>/dev/null); do [ "${w#?}" = "$1" ] && { printf '%s' "${w%"${w#?}"}"; return; }; done; }
+if [ "${EGPU_KC_VENDOR:-$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)}" = amd ]; then
+  for t in $WANT; do case "$t" in
+    nvidia-drm.*|*blacklist=nouveau) ;;                      # nothing to do on an AMD / Intel eGPU
+    pci=*) PCI=${t#pci=}; ALL="$ALL pci noaer" ;;
+    *) ALL="$ALL $t" ;; esac; done
+  if [ "$MODE" = --choose ]; then
+    [ "$(id -u)" = 0 ] || { echo "--choose needs root"; exit 1; }
+    shift; new=""
+    for w in "$@"; do case "$w" in [+-]?*) ;; *) echo "bad choice: $w"; exit 2 ;; esac
+      case " $ALL " in *" ${w#?} "*) ;; *) echo "not one of the eGPU's parameters: ${w#?}"; exit 2 ;; esac; done
+    for i in $ALL; do a=$(answer "$i"); for w in "$@"; do [ "${w#?}" = "$i" ] && a=${w%"$i"}; done
+      [ -z "$a" ] || new="$new $a$i"; [ "$a" != - ] || DROP="$DROP $i"; done
+    printf '%s\n' $new > "$CHOICE.new" && mv -f "$CHOICE.new" "$CHOICE" || exit 1
+    MODE=--apply; DRY=0
+  fi
+  if [ -e "$CHOICE" ]; then
+    ids=""; for i in $ALL; do [ "$(answer "$i")" = + ] && ids="$ids $i"; done; WANT=$(ids_want "$ids")
+    # only the parameters written now, and the ones just switched off (exactly as we wrote them); the user's own stay
+    keys=""; for t in $WANT; do keys="$keys|${t%%=*}"; done; toks=""; for t in $DROP; do case "$t" in pci|noaer) ;; *) toks="$toks|$t" ;; esac; done
+    case "$DROP" in *" pci"*) case " $WANT" in *" pci="*) ;; *) toks="$toks|pci=${PCI%,noaer}.*" ;; esac ;; esac
+    STRIP="^(${keys#|})=|^(${toks#|})\$"; [ -n "$keys" ] || STRIP="^(${toks#|})\$"; [ -n "$toks" ] || STRIP="^(${keys#|})="; [ -n "$keys$toks" ] || STRIP='^$'
+  else WANT=$(ids_want "$ALL"); fi
+elif [ "$MODE" = --choose ] || [ "$MODE" = --adopt ] || [ "$MODE" = --choices ]; then exit 0; fi
 # Bazzite AMD/Intel only. The running and next deployments may request different DMA policies.
 bazzite_dma_policy(){
   grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
@@ -51,7 +85,7 @@ bazzite_dma_policy(){
     command -v rpm-ostree >/dev/null 2>&1
 }
 respect_dma(){
-  if [[ " $1 " == *" iommu.passthrough=0 "* ]]; then WANT=${WANT/ iommu=pt / }; fi
+  if [[ " $1 " == *" iommu.passthrough=0 "* ]]; then WANT=" $WANT "; WANT=${WANT/ iommu=pt / }; WANT=${WANT# }; WANT=${WANT% }; fi
 }
 missing(){
   local cur p WANT="$WANT"
@@ -60,10 +94,19 @@ missing(){
   for p in $WANT; do case " $cur " in *" $p "*) ;; *) printf '%s ' "$p";; esac; done
 }
 merge(){ # $1 = existing cmdline string -> string with our params (replacing any pci=/nvidia-drm.modeset=/pcie_aspm=/iommu= token)
-  local out=""; for t in $1; do case "$t" in pci=*|nvidia-drm.modeset=*|pcie_aspm=*|thunderbolt.host_reset=*|thunderbolt.clx=*|iommu=*|pcie_ports=*) ;; *) out="$out $t";; esac; done
+  local out=""; for t in $1; do [[ $t =~ $STRIP ]] || out="$out $t"; done
   printf '%s %s' "${out# }" "$WANT"; }
 # --pending: exit 0 when the parameters are WRITTEN to the bootloader configuration but the running kernel does not
 # have them yet (= a reboot is all that is missing). The plugin shows "reboot" then, not another "apply".
+config(){ local cfg c
+  if command -v rpm-ostree >/dev/null 2>&1; then cfg=$(rpm-ostree kargs 2>/dev/null)
+  elif [ -f /etc/default/limine ]; then   # the generated entries, when found: /etc/default/limine alone is only the source
+    cfg=""; c=$(find /boot /efi /boot/efi -maxdepth 4 -iname limine.conf 2>/dev/null | head -1); [ -n "$c" ] && cfg=$(cat "$c" 2>/dev/null)
+    [ -n "$cfg" ] || cfg=$(cat /etc/default/limine 2>/dev/null)
+  elif command -v steamos-readonly >/dev/null 2>&1; then   # SteamOS: the boot menu itself, not only the drop-in it is built from
+    cfg=$(cat "$(ls /efi/EFI/steamos/grub.cfg /boot/efi/EFI/steamos/grub.cfg /boot/grub/grub.cfg 2>/dev/null | head -1)" 2>/dev/null)
+  else cfg=$(cat /etc/default/grub /etc/default/grub.d/*.cfg /boot/loader/entries/*.conf 2>/dev/null); fi
+  printf '%s' "$cfg"; }
 written(){ local cfg
   if bazzite_dma_policy; then
     local p WANT="$WANT"
@@ -71,13 +114,7 @@ written(){ local cfg
     respect_dma "$cfg"
     # Match the IOMMU argument as a whole token. Keep the existing checks for other options.
     if [[ " $WANT " == *" iommu=pt "* && " $cfg " != *" iommu=pt "* ]]; then return 1; fi
-  elif command -v rpm-ostree >/dev/null 2>&1; then cfg=$(rpm-ostree kargs 2>/dev/null)
-  elif [ -f /etc/default/limine ]; then   # the generated entries, when found: /etc/default/limine alone is only the source
-    cfg=""; c=$(find /boot /efi /boot/efi -maxdepth 4 -iname limine.conf 2>/dev/null | head -1); [ -n "$c" ] && cfg=$(cat "$c" 2>/dev/null)
-    [ -n "$cfg" ] || cfg=$(cat /etc/default/limine 2>/dev/null)
-  elif command -v steamos-readonly >/dev/null 2>&1; then   # SteamOS: the boot menu itself, not only the drop-in it is built from
-    cfg=$(cat "$(ls /efi/EFI/steamos/grub.cfg /boot/efi/EFI/steamos/grub.cfg /boot/grub/grub.cfg 2>/dev/null | head -1)" 2>/dev/null)
-  else cfg=$(cat /etc/default/grub /etc/default/grub.d/*.cfg /boot/loader/entries/*.conf 2>/dev/null); fi
+  else cfg=$(config); fi
   for p in $WANT; do case "$cfg" in *"$p"*) ;; *) return 1;; esac; done; return 0; }
 # --written: exit 0 when the bootloader CONFIGURATION carries all parameters (they survive the next kernel update).
 # A running kernel can have them from hand-edited boot entries while the configuration they are regenerated from
@@ -89,6 +126,24 @@ if [ "$MODE" = --repair ]; then
   c=$(find /boot /efi /boot/efi -maxdepth 4 -iname limine.conf 2>/dev/null | head -1); [ -n "$c" ] || exit 0
   grep -iE '^[[:space:]]*(kernel_)?cmdline:' "$c" | grep -qv 'root=' || exit 0
   echo "Limine entries without root= found: rebuilding"; exec bash "$0" --apply
+fi
+# --adopt (install.sh, before an update writes anything): what the configuration already carries counts as agreed.
+if [ "$MODE" = --adopt ]; then
+  [ "$(id -u)" = 0 ] || { echo "--adopt needs root"; exit 1; }
+  cfg=" $( { config; } | tr '\n"' '  ') "; [ -n "${cfg// /}" ] || cfg=" $(cat /proc/cmdline) "
+  new=""; for i in $ALL; do a=$(answer "$i")
+    if [ -z "$a" ]; then case "$i" in
+      pci) [[ "$cfg" == *" pci=${PCI%,noaer}"[,\ ]* ]] && a=+ ;;
+      noaer) [[ "$cfg" =~ \ pci=([^\ ]*,)?noaer[,\ ] ]] && a=+ ;;
+      *) [[ "$cfg" == *" $i "* ]] && a=+ ;; esac; fi
+    [ -z "$a" ] || new="$new $a$i"; done
+  printf '%s\n' $new > "$CHOICE.new" && mv -f "$CHOICE.new" "$CHOICE"; exit
+fi
+# --choices: one line per parameter, "ID yes|no|ask". Nothing before the first --adopt.
+if [ "$MODE" = --choices ]; then
+  [ -e "$CHOICE" ] || exit 0
+  for i in $ALL; do [ "$i" = iommu=pt ] && bazzite_dma_policy && [[ " $(cat /proc/cmdline) " == *" iommu.passthrough=0 "* ]] && continue
+    case "$(answer "$i")" in +) echo "$i yes" ;; -) echo "$i no" ;; *) echo "$i ask" ;; esac; done; exit 0
 fi
 if [ "$MODE" = --written ]; then written && { echo "kernel parameters persisted"; exit 0; }; echo "kernel parameters are NOT in the bootloader configuration"; exit 1; fi
 if [ "$MODE" = --pending ]; then [ -n "$(missing)" ] && written && { echo "kernel parameters written; reboot to activate"; exit 0; }; exit 1; fi
@@ -142,6 +197,9 @@ if command -v rpm-ostree >/dev/null 2>&1; then                       # Bazzite /
     cur=$(rpm-ostree kargs 2>/dev/null)
   fi
   args=(); for p in $WANT; do args+=(--append-if-missing="$p"); done
+  for t in $DROP; do case "$t" in pci|noaer) ;; *) args+=(--delete-if-present="$t") ;; esac; done
+  if [ -n "$ALL" ] && [[ " $WANT" != *" pci="* ]]; then   # AMD / Intel without our pci=: only ours is taken out, just switched off
+    if [[ "$DROP " == *" pci "* ]]; then cur=$(tr ' ' '\n' <<< "$cur" | grep -F "pci=${PCI%,noaer}"); else cur=""; fi; fi
   case "$cur" in *pci=*) args+=(--delete-if-present="$(echo "$cur" | tr ' ' '\n' | grep '^pci=' | head -1)");; esac
   if [ $DRY = 1 ]; then echo "would run: rpm-ostree kargs ${args[*]}"; else rpm-ostree kargs "${args[@]}" && did=1; fi
 elif [ -f /etc/default/limine ]; then                                 # CachyOS Limine (limine-entry-tool regenerates limine.conf)
@@ -156,11 +214,11 @@ elif [ -f /etc/default/limine ]; then                                 # CachyOS 
   if [ $DRY = 1 ]; then echo "would add our parameters to $L"
   else B="$L.bak-egpu-buddy-$TS"; cp -a "$L" "$B"
     # take our tokens out of the user's lines (an older apply put them there), then drop our old marked line
-    awk -v mark="$MARK" '
+    awk -v mark="$MARK" -v strip="$STRIP" '
       $0==mark {skip=1; next}
       skip {skip=0; next}
       /^KERNEL_CMDLINE\[default\]\+?="/ { n=split($0,a," "); o=""; for(k=1;k<=n;k++){t=a[k]; sub(/^"/,"",t); sub(/"$/,"",t)
-          if (t ~ /^(pci|nvidia-drm\.modeset|pcie_aspm|thunderbolt\.host_reset|thunderbolt\.clx|iommu|pcie_ports)=/ && k>1) { if (a[k] ~ /"$/) o=o "\""; continue }
+          if (t ~ strip && k>1) { if (a[k] ~ /"$/) o=o "\""; continue }
           o = o (o=="" ? "" : " ") a[k] }
         gsub(/ "$/,"\"",o); print o; next }
       {print}' "$B" > "$L"
@@ -195,7 +253,7 @@ elif [ -f /etc/default/grub ] && command -v steamos-readonly >/dev/null 2>&1; th
   if [ $DRY = 0 ] && grep -q 'hpmemprefsize\|nvidia-drm.modeset' /etc/default/grub 2>/dev/null; then
     cur=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/\1/p' /etc/default/grub | head -1)
     stripped=""
-    for t in $cur; do case "$t" in pci=*|nvidia-drm.modeset=*|pcie_aspm=*|thunderbolt.host_reset=*|thunderbolt.clx=*|iommu=*|pcie_ports=*) ;; *) stripped="$stripped $t" ;; esac; done
+    for t in $cur; do [[ $t =~ $STRIP ]] || stripped="$stripped $t"; done
     cp -a /etc/default/grub "/etc/default/grub.bak-egpu-buddy-$TS"
     sed -E -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=\".*\"|GRUB_CMDLINE_LINUX_DEFAULT=\"${stripped# }\"|" /etc/default/grub
     echo "removed an older copy of the parameters from /etc/default/grub (backup kept)"

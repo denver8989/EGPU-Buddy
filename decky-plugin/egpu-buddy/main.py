@@ -1051,6 +1051,13 @@ def _clean_env(**extra):
     e.update(extra); return e
 
 
+def _kernel_choices():
+    """AMD / Intel installs: the user's answer per startup setting ([{id, state: yes|no|ask}]); empty on NVIDIA (GitHub #19)."""
+    if _installed_vendor() != "amd" or not os.path.exists("/etc/nv-egpu-buddy/kernel-choice"): return []
+    rc, out, _ = _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--choices"], 5)
+    return [dict(zip(("id", "state"), l.split())) for l in out.splitlines() if len(l.split()) == 2] if rc == 0 else []
+
+
 def _cmdline_reboot_needed():
     """True only when the RUNNING kernel lacks parameters this software needs."""
     if not os.path.exists("/usr/local/sbin/egpu-kernel-cmdline"):
@@ -2659,6 +2666,7 @@ class Plugin:
                 "unsupported": _unsupported(), "untested": _untested(), "accepted_untested": _accepted(),
                 "cmdline_missing": out.replace("missing kernel parameters: ", "") if rc != 0 else "",
                 "cmdline_pending": rc != 0 and _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--pending"], 5)[0] == 0,
+                "kernel_choices": _kernel_choices(),
                 "helpers_present": os.path.exists(PRIV) and (_track() or os.path.exists(DETACH)),   # NV GPU Buddy has no detach
                 "busy": _setup["busy"], "step": _setup["step"], "rc": _setup["rc"], "progress": _setup["progress"],
                 "started": _setup["started"], "expect": _expect(), "driver_ready": True if _installed_vendor() == "amd" else _driver_ready(), "driver_building": "" if _installed_vendor() == "amd" else _driver_job(),
@@ -2692,6 +2700,23 @@ class Plugin:
         except OSError: text = ""
         if text: _sh(["logger", "-t", "egpu-buddy", f"notice shown in Game Mode: {text[:200]}"], 3)   # in the report's journal
         return text
+
+    async def get_kernel_ask(self):
+        """Startup settings still to be asked about, once per change of the choice file (polled every 5 s: a stat, no more). Never over a game."""
+        try: t = os.stat("/etc/nv-egpu-buddy/kernel-choice").st_mtime_ns
+        except OSError: return []
+        if t == _decky_ui.get("kernel_seen") or _setup["busy"] or _game_running(): return []
+        c = _kernel_choices(); _decky_ui["kernel_seen"] = t
+        return c if any(x["state"] == "ask" for x in c) else []
+
+    async def set_kernel_choices(self, choices: dict):
+        """The user's answer per startup setting; writes the agreed ones, takes out the ones switched off (egpu-kernel-cmdline checks the names)."""
+        if _setup["busy"]: return {"ok": False, "message": "An install is running."}
+        args = [("+" if on else "-") + str(k) for k, on in choices.items()]
+        if not args or not _kernel_choices(): return {"ok": False, "message": "Nothing to change."}
+        rc, out, err = await asyncio.get_event_loop().run_in_executor(None, lambda: _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--choose", *args], 300))
+        _sh(["logger", "-t", "egpu-buddy", f"startup settings chosen: {' '.join(args)[:300]} (rc {rc})"], 3)
+        return {"ok": rc == 0, "message": "Saved. Active after a restart." if rc == 0 else (out or err).strip()[-300:]}
 
     async def apply_kernel_cmdline(self):
         rc, out, err = _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--apply"], 120)
