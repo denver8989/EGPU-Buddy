@@ -48,12 +48,7 @@ def drm_pair():
 
 
 def enabled_pair():
-    if not generic_install():
-        return
-    pair = drm_pair()
-    # Intel stays on the existing path until hardware validation.
-    if pair and pair.host_driver == pair.dock_driver == "amdgpu":
-        return pair
+    return drm_pair() if generic_install() else None
 
 
 def generic_install():

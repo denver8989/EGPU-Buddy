@@ -1,8 +1,8 @@
-Unreleased — Game Mode on AMD handhelds with one AMD eGPU
+Unreleased — Game Mode on AMD and Intel handhelds with one AMD or Intel eGPU
 
-- Buddy switches off the built-in panel when Game Mode uses the eGPU monitor and checks it after wake. Selecting the panel can put a single DisplayPort monitor to sleep and clear leftover HDR processing before returning to SDR.
+- Buddy switches off the built-in panel when Game Mode uses the eGPU monitor and checks it after wake. Selecting the panel can put a single DisplayPort monitor to sleep. On amdgpu docks, Buddy can also clear leftover HDR processing before returning to SDR.
 - Switching to a text console pauses automatic screen blanking until the graphical session returns.
-- Tested screen switching and console return on SteamOS with a Legion Go S and RX 9060 XT. Earlier screen switching was tested on Bazzite with the same hardware. The HDR reset was tested in simulations only.
+- Tested screen switching and console return on SteamOS with a Legion Go S and RX 9060 XT. Earlier screen switching was tested on Bazzite with the same hardware. Intel drivers (i915 and xe), CachyOS and the HDR reset were tested in simulations only.
 
 0.7.329 — The memory access startup setting is only offered where it does something.
 

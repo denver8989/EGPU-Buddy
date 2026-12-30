@@ -589,11 +589,17 @@ panel(){ echo "$1" >> "$HOME/calls"; }
                     scope, enabled = self.probe()
                     pair = scope["drm_pair"]()
                     self.assertEqual((pair.host_driver, pair.dock_driver), (host, dock))
-                    self.assertEqual(enabled, host == dock == "amdgpu")
-                    if not enabled:
-                        self.assertEqual(self.external(), [])
-                        self.simulate()
-                        self.assertFalse(self.children)
+                    self.assertTrue(enabled)
+                    calls = self.external("sleep-resume", state=self.pq_frame(), result=(0,) * 4)
+                    self.assertEqual([call[-1] for call in calls], [3, 0, 3, 0])
+                    self.assertEqual(self.lib.drmModeAtomicCommit.called, dock == "amdgpu")
+                    self.simulate("sleep")
+                    self.assertEqual(len(self.children), 2)
+                    self.assertIn("already disabled", self.generic("resume"))
+                    self.children.clear()
+                    (self.root / "egpu-detach-mode").unlink()
+                    self.power(self.panel, True)
+                    self.assertIn("panel-watch 452 card7 DP-8", self.generic("resume"))
 
     def test_unknown_or_inconsistent_driver(self):
         for vendor, event in (("0x10de", "DRIVER=nvidia"), ("0x1002", "DRIVER=xe"),

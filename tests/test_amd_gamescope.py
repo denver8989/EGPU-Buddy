@@ -1,4 +1,4 @@
-"""AMD Gamescope with isolated sysfs and stub launchers."""
+"""AMD and Intel Gamescope with isolated sysfs and stub launchers."""
 import os
 from pathlib import Path
 import subprocess
@@ -42,7 +42,7 @@ class AmdGamescope(unittest.TestCase):
 
     def test_wrapper(self):
         wrapper = (ROOT / "user/.local/bin/nv-egpu-gamescope-session").read_text()
-        start = wrapper.index('if [ -n "$amd_watch_card" ]')
+        start = wrapper.index('if [ -n "$drm_watch_card" ]')
         self.assertGreater(start, wrapper.index("--print-env"))
         self.assertGreater(start, wrapper.index("timeout 20"))
         code = wrapper[start:wrapper.index('exec "$stock_session"', start)]
@@ -54,14 +54,17 @@ class AmdGamescope(unittest.TestCase):
         code = code.replace("/etc/", str(self.root)+"/etc/")
         def run(port, handheld="0", device="1002:73bf", card="card7"):
             return subprocess.check_output(["bash", "-euc", code+"\nwait"],
-                env=dict(PATH="/usr/bin:/bin", amd_watch_card=card, PANEL="eDP-2", OUTPUT_CONNECTOR=port,
+                env=dict(PATH="/usr/bin:/bin", drm_watch_card=card, PANEL="eDP-2", OUTPUT_CONNECTOR=port,
                          INVOCATION_ID="a"*32, NV_EGPU_GAMESCOPE_GENERIC_VK=device,
                          NV_EGPU_GAMESCOPE_HANDHELD_GPU=handheld), text=True, timeout=4)
         self.assertFalse(run("DP-1", card=""))
         self.assertIn("--amd-session", run("DP-1,*,eDP-2"))
         self.assertIn("--amd-external", run("eDP-2", "1"))
         self.assertFalse(run("DP-1,eDP-2", "1"))
-        self.assertFalse(run("DP-1", device="8086:e20b"))
+        self.assertIn("--amd-session", run("DP-1", device="8086:e20b"))
+        self.assertIn("--amd-external", run("eDP-2", "1", "8086:e20b"))
+        for device in ("10de:1234", "8086:", "1002:"):
+            self.assertFalse(run("DP-1", device=device))
         (self.config / "track").write_text("nv-gpu-buddy")
         self.assertFalse(run("DP-1"))
         (self.config / "track").unlink()
@@ -107,9 +110,9 @@ wait_for_egpu_native_ready(){ echo wait; return 1; }
                          XDG_RUNTIME_DIR=str(self.root)), text=True).splitlines()
 
         wait = ["wait", "refresh"]
-        self.assertEqual(run(), ["AMD: dock output ready, skipping NVIDIA wait", "refresh"])
+        self.assertEqual(run(), ["DRM: dock output ready, skipping NVIDIA wait", "refresh"])
         self.assertEqual(run(pci="0000:02:00.0"), wait)
-        for vendor in ("intel", "nvidia"):
+        for vendor in ("other", "nvidia"):
             self.assertEqual(run(vendor), wait)
         for file, value in [(status, "disconnected"),
                             (self.config / "gpu-vendor", "nvidia"), (drm / "card2/device/vendor", "0x8086"),
@@ -119,6 +122,12 @@ wait_for_egpu_native_ready(){ echo wait; return 1; }
                 file.write_text(value)
                 self.assertEqual(run(), wait)
                 file.write_text(original)
+        (drm / "card7/device/vendor").write_text("0x8086")
+        (drm / "card7/device/uevent").write_text("DRIVER=xe")
+        self.assertEqual(run("intel"), ["DRM: dock output ready, skipping NVIDIA wait", "refresh"])
+        (drm / "card2/device/vendor").write_text("0x8086")
+        (drm / "card2/device/uevent").write_text("DRIVER=i915")
+        self.assertEqual(run("intel"), ["DRM: dock output ready, skipping NVIDIA wait", "refresh"])
         for marker in ("egpu-detach-mode", "run/nvegpu/gm-detach-pending"):
             path = self.root / marker
             path.parent.mkdir(parents=True, exist_ok=True)
