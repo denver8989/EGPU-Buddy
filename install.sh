@@ -442,6 +442,40 @@ if [ "$IS_BAZZITE" = 1 ] && want desktopapp; then
   if [ -x "$QR" ] && ! ldd "$QR" 2>/dev/null | grep -q 'not found'; then sudo install -D -m755 "$QR" /usr/local/lib/egpu-buddy/egpu-buddy-qml
   else echo "note: no QML runner for this Bazzite release; the desktop app opens in the browser instead (no tray icon)"; fi
 fi
+# Bazzite AMD / Intel session integration uses the stock gamescope, independent of the GBM build.
+if [ "$IS_BAZZITE" = 1 ] && [ "$GPU_VENDOR" = amd ] && want session; then
+  HK="$USER_HOME/.local/lib/nv-egpu-buddy/bazzite-session-env"
+  SD="$USER_HOME/.config/gamescope-session-plus/sessions.d"
+  umkdir "$(dirname "$HK")" "$SD"
+  # Accept the previous AMD and NVIDIA hooks. Preserve personal files and links.
+  if [ -L "$HK" ] || { [ -e "$HK" ] && { [ ! -f "$HK" ] ||
+       ! grep -qsE '^(_egpu_bz_generic\(\) \{|_egpu_bz\(\)\{)' "$HK"; }; }; then
+    echo "Cannot install the Bazzite session hook over a custom file or link: $HK" >&2
+    exit 1
+  fi
+  # Selfheal runs as root. Create and replace files as the session user.
+  write_session_file(){
+    local tmp
+    local -a as_user=()
+    if [ "$AS_ROOT" = 1 ]; then as_user=(runuser -u "$USER_NAME" --); fi
+    tmp=$("${as_user[@]}" mktemp "$1.XXXXXX") || return 1
+    if ! "${as_user[@]}" tee "$tmp" >/dev/null || ! "${as_user[@]}" mv -fT "$tmp" "$1"; then
+      "${as_user[@]}" rm -f -- "$tmp"
+      return 1
+    fi
+  }
+  write_session_file "$HK" < "$ROOT/packaging/bazzite/egpu-amd-session-env"
+  # Reuse the managed paths and ownership marker for vendor changes and uninstall.
+  for c in steam ogui-steam; do
+    if [ ! -L "$SD/$c" ] && { [ ! -e "$SD/$c" ] || grep -qs '^# SteamOS EGPU Buddy: Game Mode on ' "$SD/$c"; }; then
+      printf '%s\n' '# SteamOS EGPU Buddy: Game Mode on a removable AMD / Intel GPU' \
+        '. "$HOME/.local/lib/nv-egpu-buddy/bazzite-session-env"' | write_session_file "$SD/$c"
+    elif ! grep -qsF "$HK" "$SD/$c"; then
+      echo "note: $SD/$c is your own file; add this line for Game Mode on the eGPU: . \"$HK\""
+    fi
+  done
+  unset -f write_session_file
+fi
 if want gamescope && [ "$IS_BAZZITE" = 1 ]; then
   # Bazzite only. Its Game Mode is gamescope-session-plus, not SteamOS's gamescope-session: our session wrapper and
   # drop-ins never run there. The NVIDIA picture fix goes in through the session's own per-client config instead.

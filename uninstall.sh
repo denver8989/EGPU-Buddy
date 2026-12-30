@@ -8,6 +8,17 @@ if [ "$(id -u)" = 0 ]; then USER_NAME=${EGPU_TARGET_USER:-${SUDO_USER:-}}; [ -n 
 USER_HOME=$(getent passwd "$USER_NAME" | cut -d: -f6); USER_UID=$(id -u "$USER_NAME")
 # NV GPU Buddy track (experimental, built-in NVIDIA card): its own uninstall; every eGPU install carries on below unchanged
 [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" = nv-gpu-buddy ] && [ -f "$ROOT/install-nv-gpu-buddy.sh" ] && exec bash "$ROOT/install-nv-gpu-buddy.sh" --uninstall
+# Protect a personal session hook before the recursive cleanup of Buddy's directory.
+if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
+   [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+   [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ]; then
+  hook="$USER_HOME/.local/lib/nv-egpu-buddy/bazzite-session-env"
+  if [ -L "$hook" ] || { [ -e "$hook" ] && { [ ! -f "$hook" ] ||
+       ! grep -qsE '^(_egpu_bz_generic\(\) \{|_egpu_bz\(\)\{)' "$hook"; }; }; then
+    echo "Move your custom hook or link outside Buddy's directory before uninstalling: $hook" >&2
+    exit 1
+  fi
+fi
 userctl(){ if [ "$AS_ROOT" = 1 ]; then runuser -u "$USER_NAME" -- env "XDG_RUNTIME_DIR=/run/user/$USER_UID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$USER_UID/bus" systemctl --user "$@"; else systemctl --user "$@"; fi; }
 map_dest(){ case "$1" in system/*) echo "/${1#system/}";; user/*) echo "$USER_HOME/${1#user/}";; esac; }
 restore_or_remove(){ # $1 dest ; run in the right privilege context
