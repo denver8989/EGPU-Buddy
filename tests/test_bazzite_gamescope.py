@@ -79,6 +79,14 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
         self.write(status, "connected")
         self.assertEqual(self.route(), "1002:7590|DP-8,eDP-2")
 
+    def test_saved_screen_gone_other_connected(self):
+        self.dock(port="DP-9")
+        for legion in (False, True):
+            if legion:
+                self.legion()
+            self.write("var/lib/nvegpu/game-screen", "DP-8")
+            self.assertEqual(self.route(), "1002:7590|DP-9,eDP-2")
+
     def test_legion_detach_and_multiple_docks(self):
         self.legion()
         self.dock()
@@ -200,8 +208,8 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
                     if kind == "link":
                         target.write_text("personal")
                     hook.symlink_to(target)
-                with self.assertRaises(subprocess.CalledProcessError):
-                    self.shell(self.installer(), IS_BAZZITE="1", GPU_VENDOR="amd", PART="session")
+                note = self.shell(self.installer(), IS_BAZZITE="1", GPU_VENDOR="amd", PART="session")
+                self.assertIn("your own file or link", note)   # kept, and the rest of the install goes on
                 self.assertFalse((self.root / CLIENTS / "steam").exists())
                 with self.assertRaises(subprocess.CalledProcessError):
                     self.check_removal()

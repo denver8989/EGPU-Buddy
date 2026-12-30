@@ -4,6 +4,12 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-30 — 0.7.325 prepared: PRs #16 + #17 (Labaman) merged, with follow-ups. Publish needs the owner's OK.
+- egpu-generic: no logout when KWin already draws on the eGPU, every AMD / Intel eGPU, all systems (was 83N6 + RX 9060 XT).
+- egpu-screen watch, class OneScreen: that logout also re-applied "one screen"; now done on monitor return / swap. Several screens turned on in KDE are kept and logged. AMD / Intel only.
+- Bazzite Game Mode hook: a saved screen that is not connected no longer hides a connected one; a custom hook file no longer stops the install.
+- Not on hardware yet. Open: no-monitor Game Mode on AMD outside 83N6 + 9060 XT; RX 9070 workarounds missing on Bazzite; OCuLink.
+
 ## 2026-12-29 — 0.7.324 prepared (PR #15 merged + two follow-ups), publish needs the owner's OK
 - egpu-kwin-env (Bazzite, NVIDIA eGPU): result names only an NVIDIA card with no connected screen -> pinned to the handheld (KWin + mesa). Monitor returning: egpu-hotplug-mount's crosstalk check re-logs onto the eGPU.
 - 00-egpu-free-nvidia-modeset.sh (SteamOS / CachyOS, AMD / Intel branch): drops a leftover KWIN_RENDER_NODES equal to the handheld's node from the user session.

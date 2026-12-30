@@ -184,6 +184,14 @@ navi48_cmdline(){
     '/usr/local/sbin/egpu-kernel-cmdline --apply 2>&1 | sed "s/^/$(date "+%F %T") navi48-cmdline: /" >> /var/log/egpu-generic.log' >/dev/null 2>&1 || true; }
 session_on_card(){ local p; for p in $(pgrep -x 'gamescope(-wl)?') $(pgrep -U "$U" -x kwin_wayland); do
     ls -l "/proc/$p/fd" 2>/dev/null | grep -qE "/dev/dri/$1\$" && return 0; done; return 1; }
+# The running desktop draws on card $1: first in the GPU list KWin started with, no other render node pinned, and the card
+# still open (a card that left the bus and came back has a new node: the old one reads "(deleted)").
+kwin_renders_on(){ local p e n; for p in $(pgrep -U "$U" -x kwin_wayland); do
+    e=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null)
+    grep -qE "^KWIN_DRM_DEVICES=/dev/dri/$1(:|\$)" <<< "$e" || continue
+    n=$(sed -n 's/^KWIN_RENDER_NODES=//p' <<< "$e"); [ -z "$n" ] || [ "${n%%:*}" = "/dev/dri/$(render_of "$1")" ] || continue
+    ls -l "/proc/$p/fd" 2>/dev/null | grep -qE "/dev/dri/$1\$" && return 0
+  done; return 1; }
 # The NVIDIA path's dock bring-up (egpu-hotplug-mount.sh / egpu-boot-enumerate.sh), minus everything NVIDIA: authorize a
 # dock boltd left waiting, keep the tunnel ports awake, then plain rescans until the card is on the bus. NEVER the NVIDIA
 # path's last resort (de-authorize + re-authorize = a cable pull in software): that dropped a working RX 6800 XT mid-attach.
@@ -274,20 +282,12 @@ bringup|attach)
   # boot / login screen: no session to move. Game Mode picks the eGPU by itself (session wrapper); never touch the greeter's GPU.
   pgrep -U 1000 -x kwin_wayland >/dev/null || { log "no running session — nothing to move"; exit 0; }
   pgrep -u "$UN" -x plasmashell >/dev/null || { log "login screen, not a user desktop — nothing to move"; exit 0; }
-  # A monitor returning after login can fire attach before any session move.
-  # KWin may open both cards. Check its current route and renderer together.
-  if [ "$verb" = attach ] && [ "$manual" = 0 ] && [ -z "$force" ] &&
-     [ "$vendor" = amd ] && grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
-     [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+  # A monitor returning after login fires attach although the desktop started on this eGPU (login script): no logout then.
+  # AMD / Intel install, every system. First seen on Bazzite, Legion Go S 83N6 + RX 9060 XT (Labaman, PR #16).
+  # Its screens: "egpu-screen watch" makes the monitor the only one again, unless the user turned on both in KDE.
+  if [ "$verb" = attach ] && [ "$manual" = 0 ] && [ -z "$force" ] && [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
      [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
-     grep -qsx 83N6 /sys/class/dmi/id/product_name &&
-     grep -qsx 0x1002 "/sys/class/drm/$card/device/vendor" &&
-     grep -qsx 0x7590 "/sys/class/drm/$card/device/device" &&
-     grep -qsx removable "/sys/class/drm/$card/device/removable" &&
-     grep -qsx connected "/sys/class/drm/$card-$out/status" &&
-     kwin_info=$(as_deck timeout 3 /usr/bin/qdbus-qt6 org.kde.KWin /KWin supportInformation 2>/dev/null) &&
-     grep -qE "^KWIN_DRM_DEVICES=/dev/dri/$card(:|$)" <<< "$kwin_info" &&
-     grep -qE '^OpenGL renderer string: AMD Radeon RX 9060 XT( |$)' <<< "$kwin_info"; then
+     grep -qsx connected "/sys/class/drm/$card-$out/status" && kwin_renders_on "$card"; then
     log "KWin already rendering on $card, skipping logout for $out"
     exit 0
   fi

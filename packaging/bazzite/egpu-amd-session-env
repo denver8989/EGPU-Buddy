@@ -25,6 +25,8 @@ _egpu_bz_generic() {
   done
   [[ -n $panel ]] || return 0
   [[ ! -r /var/lib/nvegpu/game-screen ]] || pick=$(</var/lib/nvegpu/game-screen)
+  # A saved screen that is not connected anywhere: any eGPU screen will do, as on SteamOS / CachyOS.
+  if [[ -n $pick && $pick != "$panel" ]] && ! grep -qsx connected /sys/class/drm/card[0-9]*-"$pick"/status; then pick=""; fi
   if [[ $pick == "$panel" ]]; then OUTPUT_CONNECTOR=$panel; fi
   for card in /sys/class/drm/card[0-9]*; do
     [[ ${card##*/} =~ ^card[0-9]+$ && -r /dev/dri/${card##*/} && -w /dev/dri/${card##*/} ]] || continue

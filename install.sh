@@ -450,9 +450,8 @@ if [ "$IS_BAZZITE" = 1 ] && [ "$GPU_VENDOR" = amd ] && want session; then
   # Accept the previous AMD and NVIDIA hooks. Preserve personal files and links.
   if [ -L "$HK" ] || { [ -e "$HK" ] && { [ ! -f "$HK" ] ||
        ! grep -qsE '^(_egpu_bz_generic\(\) \{|_egpu_bz\(\)\{)' "$HK"; }; }; then
-    echo "Cannot install the Bazzite session hook over a custom file or link: $HK" >&2
-    exit 1
-  fi
+    echo "note: $HK is your own file or link: kept, Game Mode's eGPU choice is not installed"
+  else
   # Selfheal runs as root. Create and replace files as the session user.
   write_session_file(){
     local tmp
@@ -475,6 +474,7 @@ if [ "$IS_BAZZITE" = 1 ] && [ "$GPU_VENDOR" = amd ] && want session; then
     fi
   done
   unset -f write_session_file
+  fi
 fi
 if want gamescope && [ "$IS_BAZZITE" = 1 ]; then
   # Bazzite only. Its Game Mode is gamescope-session-plus, not SteamOS's gamescope-session: our session wrapper and

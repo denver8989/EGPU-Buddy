@@ -446,11 +446,11 @@ def _ally_glasses(conn):
     return any(glob.glob(os.path.dirname(n) + "/" + os.path.basename(n).split("-")[0] + "-eDP-*") for n in glob.glob(f"/sys/class/drm/card*-{conn}"))
 
 
-def _amd_pick():
-    """AMD / Intel install, desktop: the eGPU's connected screen (the desktop started on that eGPU, plasma env script), so
-    it alone shows the desktop as it did Game Mode (report LUJVV7: Game Mode -> Desktop came up on the handheld, TV black)."""
+def _amd_screens():
+    """AMD / Intel install: every connected screen of the eGPU."""
     if not os.path.exists("/etc/nv-egpu-buddy/gpu-vendor") or open("/etc/nv-egpu-buddy/gpu-vendor").read().strip() != "amd":
-        return ""
+        return []
+    out = []
     panel = {os.path.realpath(n + "/device") for n in (os.path.dirname(e) for e in glob.glob("/sys/class/drm/card*-eDP-*/status"))}
     for node in sorted(glob.glob("/sys/class/drm/card*-*")):
         card = os.path.realpath(node + "/device")
@@ -459,10 +459,61 @@ def _amd_pick():
             if card in panel or conn.startswith(("eDP", "Writeback")) or open(node + "/status").read().strip() != "connected":
                 continue
             if open(card + "/device/vendor").read().strip() in ("0x1002", "0x8086"):
-                return conn
+                out.append(conn)
         except OSError:
             pass
-    return ""
+    return out
+
+
+def _amd_pick():
+    """AMD / Intel install, desktop: the eGPU's connected screen (the desktop started on that eGPU, plasma env script), so
+    it alone shows the desktop as it did Game Mode (report LUJVV7: Game Mode -> Desktop came up on the handheld, TV black)."""
+    return next(iter(_amd_screens()), "")
+
+
+def _kde_on():
+    """The screens KDE has switched on (its own setting, also while they sleep); None when KDE does not answer."""
+    try:
+        return {o["name"] for o in _kscreen_j()["outputs"] if o.get("connected") and o.get("enabled")}
+    except Exception:
+        return None
+
+
+class OneScreen:
+    """AMD / Intel install, a desktop that started on the eGPU's monitor: when a monitor comes back (or is swapped) there is
+    no new login to leave one screen on, so do it here; the handheld screen on as well = frames copied between the two
+    GPUs. A user who turned on more than one screen in KDE keeps them: noticed as it happens, logged, never fought."""
+    def __init__(self, conn):
+        self.here, self.use, self.key = set(_amd_screens()), conn, None   # use: the one screen; "" = the user's own layout
+
+    def step(self):
+        here = set(_amd_screens())
+        if not here:
+            self.here = here; return   # no monitor: KDE brings the handheld screen up by itself
+        if here != self.here:
+            time.sleep(4)              # KDE takes the change in first
+            on = _kde_on()
+            if not on or set(_amd_screens()) != here:
+                return                 # not settled: the next pass looks again
+            self.here, self.key = here, None
+            if not self.use:
+                print(f"egpu-screen: monitor change, screens left as set in KDE ({' '.join(sorted(on))})", flush=True)
+            elif len(on) > 1 or not on & here:
+                if self.use not in here:
+                    self.use = sorted(here)[0]
+                print(f"egpu-screen: monitor change -> {only(self.use)}", flush=True)
+            return
+        key = tuple(open(e).read().strip() for e in sorted(glob.glob("/sys/class/drm/card*-*/enabled")))
+        if key == self.key:
+            return                     # KDE is asked only when a screen went on or off
+        on = _kde_on()
+        if not on or set(_amd_screens()) != here:
+            return
+        self.key, was = key, self.use
+        self.use = next(iter(on)) if len(on) == 1 and on <= here else ""
+        if bool(was) != bool(self.use):
+            print(f"egpu-screen: one screen again: {self.use}" if self.use else
+                  f"egpu-screen: screens changed in KDE: {' '.join(sorted(on))} on, kept", flush=True)
 
 
 def best(conn):
@@ -560,6 +611,7 @@ def watch():
         time.sleep(5)
     if pick and os.system("pgrep -x 'gamescope(-wl)?' >/dev/null") != 0 and pick in _kwin_outputs():
         print(f"{pick}: picked screen -> {only(pick)}", flush=True)
+    one = OneScreen(pick) if pick and pick == _amd_pick() and pick in _kwin_outputs() else None
     seen = None
     # a picked screen on the handheld's own chip (XR glasses): the handheld panel is its fallback while it is away, as in
     # Game Mode (KDE brought the eGPU's monitors back instead, the panel a side screen with only wallpaper); it alone
@@ -571,6 +623,8 @@ def watch():
     while True:
         if os.system("pgrep -x 'gamescope(-wl)?' >/dev/null") != 0:
             cur = _connected()
+            if one:
+                one.step()
             if hh_pick and (pick in {c for c, _ in cur}) != pick_here:
                 pick_here = not pick_here
                 time.sleep(3)   # KDE takes the change in first
