@@ -1,3 +1,9 @@
+0.7.329 — The memory access startup setting is only offered where it does something.
+
+- Improved: when `amd_iommu=off` or `iommu.passthrough=0` is set, "Direct memory access" (`iommu=pt`) is greyed out in Startup settings with the reason, and the app no longer asks about it or adds it. Tested on simulated systems. (AMD and Intel eGPUs, every system; NVIDIA unchanged.)
+- Confirmed: the Startup settings window from 0.7.328 works on a Legion Go S with an RX 9060 XT on SteamOS.
+- Thank you to [Labaman](https://github.com/Labaman) for the idea and the test ([#19](https://github.com/denver8989/EGPU-Buddy/issues/19)).
+
 0.7.328 — Updates ask before changing startup settings, and a DisplayPort monitor wakes more reliably.
 
 - New: an update no longer adds startup settings without asking. A window lists them, each with a switch, and your choice is remembered. Change it later under "Startup settings" in Setup & updates. Not tried on a real device yet. (AMD and Intel eGPUs, every system.)

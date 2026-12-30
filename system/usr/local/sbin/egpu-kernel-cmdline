@@ -77,20 +77,27 @@ if [ "${EGPU_KC_VENDOR:-$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)}" = amd
     STRIP="^(${keys#|})=|^(${toks#|})\$"; [ -n "$keys" ] || STRIP="^(${toks#|})\$"; [ -n "$toks" ] || STRIP="^(${keys#|})="; [ -n "$keys$toks" ] || STRIP='^$'
   else WANT=$(ids_want "$ALL"); fi
 elif [ "$MODE" = --choose ] || [ "$MODE" = --adopt ] || [ "$MODE" = --choices ]; then exit 0; fi
-# Bazzite AMD/Intel only. The running and next deployments may request different DMA policies.
-bazzite_dma_policy(){
-  grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
-    [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
-    [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
-    command -v rpm-ostree >/dev/null 2>&1
-}
-respect_dma(){
-  if [[ " $1 " == *" iommu.passthrough=0 "* ]]; then WANT=" $WANT "; WANT=${WANT/ iommu=pt / }; WANT=${WANT# }; WANT=${WANT% }; fi
-}
+# AMD / Intel installs, every system: iommu=pt is neither written nor reported missing next to a setting that rules it out:
+# iommu.passthrough=0 asks for the opposite (often for anti-cheat), amd_iommu=off (SteamOS's default on some handhelds)
+# leaves nothing for it to do. Bazzite's running and next deployments may differ, so each is judged by its own arguments.
+amd_vendor(){ [ "${EGPU_KC_VENDOR:-$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)}" = amd ] &&
+  [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ]; }
+bazzite_dma_policy(){ grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release && amd_vendor && command -v rpm-ostree >/dev/null 2>&1; }
+dma_blocker(){ case " $1 " in
+  *" iommu.passthrough=0 "*) echo iommu.passthrough=0 ;;
+  *" amd_iommu=off "*) grep -qs AuthenticAMD /proc/cpuinfo && echo amd_iommu=off ;; esac; }
+respect_dma(){ amd_vendor && [ -n "$(dma_blocker "$1")" ] || return 0
+  WANT=" $WANT "; WANT=${WANT/ iommu=pt / }; WANT=${WANT# }; WANT=${WANT% }
+  STRIP=${STRIP/iommu)=/-)=}; STRIP=${STRIP/iommu|/-|}; }   # the user's own iommu= stays: nothing of ours replaces it
+# what the next start of the NORMAL boot entry uses. CachyOS's Easy Anti-Cheat entry has its own iommu.passthrough=0: neither
+# that entry nor a session started from it speaks for the others.
+dma_source(){
+  { grep -hE '^KERNEL_CMDLINE\[default\]' /etc/default/limine; grep -hE '^GRUB_CMDLINE_LINUX' /etc/default/grub /etc/default/grub.d/*.cfg
+    grep -h '^LINUX_OPTIONS=' /etc/sdboot-manage.conf; cat /etc/kernel/cmdline
+    case "$(uname -r)" in *-eac*) ;; *) cat /proc/cmdline ;; esac; } 2>/dev/null | tr "\n\"'" '   '; }
 missing(){
-  local cur p WANT="$WANT"
-  cur=$(cat /proc/cmdline)
-  if bazzite_dma_policy; then respect_dma "$cur"; fi
+  local cur p WANT="$WANT" STRIP="$STRIP"
+  cur=$(cat /proc/cmdline); respect_dma "$cur"
   for p in $WANT; do case " $cur " in *" $p "*) ;; *) printf '%s ' "$p";; esac; done
 }
 merge(){ # $1 = existing cmdline string -> string with our params (replacing any pci=/nvidia-drm.modeset=/pcie_aspm=/iommu= token)
@@ -109,12 +116,12 @@ config(){ local cfg c
   printf '%s' "$cfg"; }
 written(){ local cfg
   if bazzite_dma_policy; then
-    local p WANT="$WANT"
+    local p WANT="$WANT" STRIP="$STRIP"
     cfg=$(timeout 10 rpm-ostree kargs 2>/dev/null) || return 1
     respect_dma "$cfg"
     # Match the IOMMU argument as a whole token. Keep the existing checks for other options.
     if [[ " $WANT " == *" iommu=pt "* && " $cfg " != *" iommu=pt "* ]]; then return 1; fi
-  else cfg=$(config); fi
+  else local p WANT="$WANT" STRIP="$STRIP"; cfg=$(config); respect_dma "$(dma_source)"; fi
   for p in $WANT; do case "$cfg" in *"$p"*) ;; *) return 1;; esac; done; return 0; }
 # --written: exit 0 when the bootloader CONFIGURATION carries all parameters (they survive the next kernel update).
 # A running kernel can have them from hand-edited boot entries while the configuration they are regenerated from
@@ -139,10 +146,13 @@ if [ "$MODE" = --adopt ]; then
     [ -z "$a" ] || new="$new $a$i"; done
   printf '%s\n' $new > "$CHOICE.new" && mv -f "$CHOICE.new" "$CHOICE"; exit
 fi
-# --choices: one line per parameter, "ID yes|no|ask". Nothing before the first --adopt.
+# --choices: one line per parameter, "ID yes|no|ask", or "iommu=pt blocked SETTING" (dma_blocker;
+# not while iommu=pt is active, so it can still be switched off). Nothing before the first --adopt.
 if [ "$MODE" = --choices ]; then
   [ -e "$CHOICE" ] || exit 0
-  for i in $ALL; do [ "$i" = iommu=pt ] && bazzite_dma_policy && [[ " $(cat /proc/cmdline) " == *" iommu.passthrough=0 "* ]] && continue
+  run=" $(cat /proc/cmdline) "; by=""
+  [[ "$run" == *" iommu=pt "* ]] || by=$(dma_blocker "$(if bazzite_dma_policy; then echo "$run"; else dma_source; fi)")
+  for i in $ALL; do [ "$i" = iommu=pt ] && [ -n "$by" ] && { echo "$i blocked $by"; continue; }
     case "$(answer "$i")" in +) echo "$i yes" ;; -) echo "$i no" ;; *) echo "$i ask" ;; esac; done; exit 0
 fi
 if [ "$MODE" = --written ]; then written && { echo "kernel parameters persisted"; exit 0; }; echo "kernel parameters are NOT in the bootloader configuration"; exit 1; fi
@@ -151,6 +161,7 @@ if [ "$MODE" = --check ]; then m=$(missing); [ -z "$m" ] && { echo "kernel comma
 [ "$MODE" = --apply ] || [ "$MODE" = --diagnose ] || { echo "usage: $0 --check | --apply [--dry-run] | --diagnose"; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "--apply needs root"; exit 1; }
 TS=$(date +%Y%m%d-%H%M%S); did=0
+command -v rpm-ostree >/dev/null 2>&1 || respect_dma "$(dma_source)"   # rpm-ostree: below, from its own arguments
 # SteamOS boot config: build into a temp file, accept it only when it has a menu entry whose kernel file exists, keep the
 # current file as <cfg>.bak-egpu-buddy, then move it in. Never leaves a half-written or kernel-less config on the ESP.
 egpu_grub_rebuild() {

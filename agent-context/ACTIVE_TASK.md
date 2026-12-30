@@ -4,6 +4,10 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-31: 0.7.329 (owner: "release it with his pr now"; no new PR from Labaman was open, so it is not in it)
+- egpu-kernel-cmdline: dma_blocker / respect_dma for AMD / Intel on every system; --choices prints "iommu=pt blocked SETTING"; KernelModal greys it out. Labaman confirmed the 0.7.328 window on SteamOS 3.9.10 (Legion Go S + RX 9060 XT).
+- Not on hardware: the greyed-out row. Next: Labaman's general AMD PR when it is opened.
+
 ## 2026-12-31: CLAUDE.md section 1 rewritten (owner agreed)
 Brand and system are separate checks; fix a bug everywhere its cause exists; no "NVIDIA by default"; a rule is the owner's only if they said it. Older ledger entries that say "NVIDIA unchanged" or "ask before widening" describe the old rule. Known gaps are listed in CLAUDE.md. Next: review Labaman's general AMD PR; decide on dropping `iommu=pt`, `pcie_aspm=off`, `thunderbolt.clx=0` from the AMD defaults after their SteamOS tests (needs the owner's OK).
 

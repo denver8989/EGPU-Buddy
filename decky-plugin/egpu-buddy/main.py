@@ -1052,10 +1052,10 @@ def _clean_env(**extra):
 
 
 def _kernel_choices():
-    """AMD / Intel installs: the user's answer per startup setting ([{id, state: yes|no|ask}]); empty on NVIDIA (GitHub #19)."""
+    """AMD / Intel installs: the user's answer per startup setting ([{id, state: yes|no|ask|blocked, by}]); empty on NVIDIA (GitHub #19)."""
     if _installed_vendor() != "amd" or not os.path.exists("/etc/nv-egpu-buddy/kernel-choice"): return []
     rc, out, _ = _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--choices"], 5)
-    return [dict(zip(("id", "state"), l.split())) for l in out.splitlines() if len(l.split()) == 2] if rc == 0 else []
+    return [dict(zip(("id", "state", "by"), l.split())) for l in out.splitlines() if len(l.split()) in (2, 3)] if rc == 0 else []
 
 
 def _cmdline_reboot_needed():

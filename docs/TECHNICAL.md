@@ -332,6 +332,7 @@ your card. `noaer` and `pcie_aspm=off` stop the USB4 link from being reset by co
 **AMD / Intel installs:** the first install writes the parameters (without the NVIDIA one); after that an update writes only
 what is already there or what the user agreed to. The plugin asks about anything else ("Startup settings" in Setup & updates).
 The answers are in `/etc/nv-egpu-buddy/kernel-choice` (`+` agreed, `-` keep as it is). NVIDIA installs do not use this file.
+`iommu=pt` is neither asked about nor written while `iommu.passthrough=0`, or `amd_iommu=off` on an AMD processor, is set.
 
 ### Layout
 

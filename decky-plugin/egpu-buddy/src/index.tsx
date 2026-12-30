@@ -147,7 +147,7 @@ const xgmIntro = callable<[], string>("xgm_intro");   // the XG Mobile intro ani
 const xgmIntroDone = callable<[], boolean>("xgm_intro_done");   // light-effect, brightness, offset
 const XGM_COLORS: [string, string][] = [["ff0000", "Red"], ["ff6000", "Orange"], ["ffd000", "Yellow"], ["00ff40", "Green"], ["00e0ff", "Cyan"], ["0040ff", "Blue"], ["a000ff", "Purple"], ["ffffff", "White"]];
 const resetClocks = callable<[], Result>("reset_clocks");
-type KernelChoice = { id: string; state: "yes" | "no" | "ask" };
+type KernelChoice = { id: string; state: "yes" | "no" | "ask" | "blocked"; by?: string };
 type Setup = { kernel_choices?: KernelChoice[]; gamescope_carrying?: { from: string; to: string; started: number; try: string } | null; track?: string; machine?: string; gm_restart?: boolean; driver_building?: string; started?: number; expect?: string; driver_ready?: boolean; slow_build?: boolean; cmdline_pending?: boolean; installed_vendor?: string; egpu_on_bus?: string; untested?: string; accepted_untested?: boolean; installed_version: string; payload_version: string; needs_reboot: boolean; helpers_present: boolean; busy: boolean; step: string; rc: number | null; progress: number; can_build_driver: boolean; cmdline_missing: string; unsupported: string; log: string };
 const getSetup = callable<[], Setup>("get_setup_status");
 type Conflict = { id: string; name: string; url: string; why: string; evidence: string[]; removable?: boolean };
@@ -562,9 +562,14 @@ const KERNEL_TEXT: Record<string, [string, string]> = {
   "pcie_ports=native": ["Let Linux handle plugging and unplugging", "Without it, unplugging the eGPU may not be noticed."],
   "xe.max_vfs=0": ["Intel Arc startup fix", "Without it an Intel Arc eGPU may not start."],
 };
+const KERNEL_BLOCKED: Record<string, string> = {   // why iommu=pt cannot be switched on (egpu-kernel-cmdline, dma_blocker)
+  "amd_iommu=off": "Not needed: this system has memory translation turned off.",
+  "iommu.passthrough=0": "Not available: your own setting asks for the opposite, often for anti-cheat.",
+};
 const KernelModal = ({ choices, ok, then, closeModal }: { choices: KernelChoice[]; ok: string; then?: () => void; closeModal?: () => void }) => {
   const asking = choices.some((c) => c.state === "ask");
-  const rows = asking ? choices.filter((c) => c.state === "ask") : choices;
+  const rows = choices.filter((c) => c.state !== "blocked" && (!asking || c.state === "ask"));
+  const blocked = choices.filter((c) => c.state === "blocked");
   const [on, setOn] = useState<Record<string, boolean>>(Object.fromEntries(rows.map((c) => [c.id, c.state !== "no"])));
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
   const save = async (v: Record<string, boolean>) => {
@@ -581,6 +586,7 @@ const KernelModal = ({ choices, ok, then, closeModal }: { choices: KernelChoice[
       <div style={{ fontSize: "13px", opacity: 0.8, marginBottom: "8px" }}>They keep the eGPU connection stable. Turn off any you do not want. Your choice is remembered for later updates and takes effect after a restart.</div>
       {rows.map((c) => <ToggleField key={c.id} label={`${(KERNEL_TEXT[c.id] ?? [c.id])[0]}`} description={`${KERNEL_TEXT[c.id]?.[1] ?? ""} (${c.id === "pci" ? "pci=realloc=on,\u2026" : c.id === "noaer" ? "pci=\u2026,noaer" : c.id})`}
         checked={on[c.id]} disabled={busy} onChange={(v) => setOn({ ...on, [c.id]: v })} />)}
+      {blocked.map((c) => <ToggleField key={c.id} label={(KERNEL_TEXT[c.id] ?? [c.id])[0]} description={`${KERNEL_BLOCKED[c.by ?? ""] ?? "Not available on this system."} (${c.by})`} checked={false} disabled />)}
       {off > 0 && <div style={{ fontSize: "13px", color: "#ffc82c", margin: "8px 0" }}>{off} turned off. Without {off > 1 ? "them" : "it"} the eGPU can drop out, freeze the system or fail to start. You can change this later in Setup &amp; updates.</div>}
       {err && <div style={{ fontSize: "13px", color: "#ff6b6b", margin: "8px 0" }}>{err}</div>}
       <Focusable style={{ display: "flex", gap: "8px", marginTop: "12px" }}>

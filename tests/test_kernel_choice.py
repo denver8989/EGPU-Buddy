@@ -15,12 +15,12 @@ class Choice(unittest.TestCase):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.r = r = Path(t.name)
         for d in ("b", "etc/nv-egpu-buddy", "etc/default", "proc", "etc/kernel", "boot/loader/entries"): (r / d).mkdir(parents=True, exist_ok=True)
         src = SOURCE.read_text()
-        for a in ("/proc/cmdline", "/etc/os-release", "/etc/nv-egpu-buddy", "/etc/default", "/etc/sdboot-manage.conf", "/etc/kernel/cmdline", "/sys/bus/pci/devices"):
+        for a in ("/proc/cmdline", "/proc/cpuinfo", "/etc/os-release", "/etc/nv-egpu-buddy", "/etc/default", "/etc/sdboot-manage.conf", "/etc/kernel/cmdline", "/sys/bus/pci/devices"):
             src = src.replace(a, str(r) + a)
         src = src.replace("/boot/efi", "/none").replace("/efi", "/none").replace("/none", str(r) + "/none")
         src = src.replace("/boot/grub", str(r) + "/boot/grub").replace("/boot/loader", str(r) + "/boot/loader").replace("find /boot", f"find {r}/boot").replace("} /boot ", f"}} {r}/boot ")
         (r / "h").write_text(src)
-        self.tool("id", "echo 0")
+        self.tool("id", "echo 0"); self.tool("uname", "echo 7.4.0-cachyos"); (r / "proc/cpuinfo").write_text("vendor_id : AuthenticAMD\n")
         self.choice = r / "etc/nv-egpu-buddy/kernel-choice"
 
     def tool(self, name, body):
@@ -55,7 +55,7 @@ for a in "$@"; do case "$a" in --append-if-missing=*) v=${{a#*=}}; case "$l" in 
         f = self.r / "boot/limine.conf" if self.kind == "limine" else self.cfg
         return f.read_text().replace('"', " ").split()
 
-    def state(self): return dict(l.split() for l in self.go("--choices").splitlines())
+    def state(self): return dict(l.split(None, 1) for l in self.go("--choices").splitlines())
 
     KINDS = ("ostree", "limine", "grub", "sdboot")
 
@@ -130,6 +130,44 @@ for a in "$@"; do case "$a" in --append-if-missing=*) v=${{a#*=}}; case "$l" in 
                     self.assertNotIn("iommu=pt", eac.read_text()); self.assertIn("iommu.passthrough=0", eac.read_text()); self.assertIn("pcie_aspm=off", eac.read_text())
                     self.assertEqual(win.read_text(), "title Windows\nefi /EFI/w.efi\n"); self.assertEqual(len(list(d.glob("*.conf"))), 3)
                     self.go("--apply", rc=None); self.assertEqual(self.args().count("iommu=pt"), 1); self.assertEqual(len(list(d.glob("*.conf"))), 3)
+
+    BLOCK = ("amd_iommu=off", "iommu.passthrough=0")
+
+    def test_iommu_pt_ruled_out(self):   # not asked, not written, not missing: first install, update and later
+        for by in self.BLOCK:
+            for k in self.each():
+                self.system(k, "quiet " + by); self.go("--apply"); a = self.args()
+                self.assertNotIn("iommu=pt", a); self.assertIn(by, a); self.assertIn("thunderbolt.clx=0", a); self.go("--written")
+                self.go("--adopt"); s = self.state(); self.assertEqual(s.pop("iommu=pt"), "blocked " + by); self.assertEqual(set(s.values()), {"yes"})
+                self.system(k, f"quiet {by} " + FULL.replace("iommu=pt ", "")); self.go("--check")
+                self.system(k, "quiet"); self.assertEqual(self.state()["iommu=pt"], "ask")   # the setting is gone: asked again
+
+    def test_steamos(self):   # Legion Go S: amd_iommu=off in SteamOS's own file, ours in the drop-in
+        self.system("grub", "quiet amd_iommu=off"); self.tool("steamos-readonly", "exit 0"); d = self.r / "etc/default/grub.d/egpu-buddy.cfg"
+        own = self.cfg.read_text(); self.go("--apply", rc=None)
+        self.assertIn("thunderbolt.clx=0", d.read_text()); self.assertNotIn("iommu=pt", d.read_text()); self.assertEqual(self.cfg.read_text(), own)
+        self.choice.write_text("+pcie_ports=native\n"); self.assertEqual(self.state()["iommu=pt"], "blocked amd_iommu=off")
+        self.assertEqual(self.state()["thunderbolt.clx=0"], "ask")
+
+    def test_agreed_then_ruled_out(self):
+        for by in self.BLOCK:
+            for k in self.each():
+                self.system(k, "quiet " + FULL); self.go("--adopt"); self.system(k, f"quiet {by} " + FULL)
+                self.assertEqual(self.state()["iommu=pt"], "yes")   # active: it can still be switched off
+                self.go("--choose", "-iommu=pt"); self.assertNotIn("iommu=pt", self.args()); self.assertIn(by, self.args())
+                self.choice.write_text("+iommu=pt\n+thunderbolt.clx=0\n"); self.system(k, f"quiet iommu=soft {by}"); self.go("--apply")
+                for t in ("iommu=soft", by, "thunderbolt.clx=0"): self.assertIn(t, self.args())
+                self.assertNotIn("iommu=pt", self.args())
+
+    def test_iommu_pt_unaffected(self):   # amd_iommu= means nothing on an Intel processor; CachyOS's EAC boot; NVIDIA installs
+        for k in self.each():
+            (self.r / "proc/cpuinfo").write_text("vendor_id : GenuineIntel\n"); self.system(k, "amd_iommu=off"); self.go("--apply"); self.assertIn("iommu=pt", self.args())
+        for k in ("limine", "grub", "sdboot"):
+            self.setUp(); self.system(k, "quiet"); self.tool("uname", "echo 7.4.0-cachyos-eac")
+            (self.r / "proc/cmdline").write_text("root=UUID=x iommu.passthrough=0\n"); self.go("--apply"); self.assertIn("iommu=pt", self.args())
+        for by in self.BLOCK:
+            for k in ("ostree", "limine", "grub"):
+                self.setUp(); self.system(k, by, vendor="nvidia"); self.go("--apply"); self.assertIn("iommu=pt", self.args())
 
     def test_bad_names(self):
         self.system("ostree", "quiet"); self.go("--adopt")
