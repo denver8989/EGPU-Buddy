@@ -13,7 +13,7 @@ Read `AGENT_HANDOFF.md` FIRST, then `agent-context/ACTIVE_TASK.md`, then `CLAUDE
 
 - Track each request, discovered defect, approval, and remaining validation with a stable task ID in `agent-context/ACTIVE_TASK.md`. Add work before switching away from it. Do not silently widen scope or act on suggestions recorded as awaiting a decision.
 - Use explicit states: ready, active, waiting-user, waiting-tester, deferred, done. Record evidence, scope/gate, exact next action, validation performed, validation still missing, and owner. Completion requires evidence of the requested result; committed, pushed, released, installed, and hardware-tested are separate facts.
-- Preserve the scenario gates and hardware rules in `CLAUDE.md`. Coordination work does not authorize installs, updates, service restarts, display changes, detach tests, or releases. Existing specific approvals still apply to their recorded tasks.
+- Follow the scoping and hardware rules in `CLAUDE.md`. Coordination work does not authorize installs, updates, service restarts, display changes, detach tests, or releases. Existing specific approvals still apply to their recorded tasks.
 - Checkpoint after meaningful progress, before risky operations, and before ending a turn. Do not rely on remembering to write a handoff only when explicitly asked to switch agents. If interrupted, the next agent reconciles the ledger with git and live evidence before continuing.
 
 ## End or transfer

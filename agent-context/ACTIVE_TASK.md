@@ -4,6 +4,9 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-31: CLAUDE.md section 1 rewritten (owner agreed)
+Brand and system are separate checks; fix a bug everywhere its cause exists; no "NVIDIA by default"; a rule is the owner's only if they said it. Older ledger entries that say "NVIDIA unchanged" or "ask before widening" describe the old rule. Known gaps are listed in CLAUDE.md. Next: review Labaman's general AMD PR; decide on dropping `iommu=pt`, `pcie_aspm=off`, `thunderbolt.clx=0` from the AMD defaults after their SteamOS tests (needs the owner's OK).
+
 ## 2026-12-30 — 0.7.328 (owner OK'd the release; hardware tests later)
 - #19: egpu-kernel-cmdline --adopt / --choices / --choose, /etc/nv-egpu-buddy/kernel-choice (AMD / Intel only); KernelModal in the plugin. NVIDIA writes what it wrote before.
 - systemd-boot: any one entries folder is enough (was: all three); an entry with iommu.passthrough=0 (CachyOS EAC) gets no iommu=pt; entries without an options line are left alone.
