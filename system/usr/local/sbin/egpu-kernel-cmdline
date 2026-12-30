@@ -43,14 +43,35 @@ fi
 # puts them where steamenv_boot strips them, so we re-add them somewhere it does not touch.
 QUIET="loglevel=3 quiet splash plymouth.ignore-serial-consoles"
 MODE=${1:---check}; DRY=0; [ "${2:-}" = --dry-run ] && DRY=1
-missing(){ local cur; cur=$(cat /proc/cmdline); for p in $WANT; do case " $cur " in *" $p "*) ;; *) printf '%s ' "$p";; esac; done; }
+# Bazzite AMD/Intel only. The running and next deployments may request different DMA policies.
+bazzite_dma_policy(){
+  grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
+    [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+    [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
+    command -v rpm-ostree >/dev/null 2>&1
+}
+respect_dma(){
+  if [[ " $1 " == *" iommu.passthrough=0 "* ]]; then WANT=${WANT/ iommu=pt / }; fi
+}
+missing(){
+  local cur p WANT="$WANT"
+  cur=$(cat /proc/cmdline)
+  if bazzite_dma_policy; then respect_dma "$cur"; fi
+  for p in $WANT; do case " $cur " in *" $p "*) ;; *) printf '%s ' "$p";; esac; done
+}
 merge(){ # $1 = existing cmdline string -> string with our params (replacing any pci=/nvidia-drm.modeset=/pcie_aspm=/iommu= token)
   local out=""; for t in $1; do case "$t" in pci=*|nvidia-drm.modeset=*|pcie_aspm=*|thunderbolt.host_reset=*|thunderbolt.clx=*|iommu=*|pcie_ports=*) ;; *) out="$out $t";; esac; done
   printf '%s %s' "${out# }" "$WANT"; }
 # --pending: exit 0 when the parameters are WRITTEN to the bootloader configuration but the running kernel does not
 # have them yet (= a reboot is all that is missing). The plugin shows "reboot" then, not another "apply".
 written(){ local cfg
-  if command -v rpm-ostree >/dev/null 2>&1; then cfg=$(rpm-ostree kargs 2>/dev/null)
+  if bazzite_dma_policy; then
+    local p WANT="$WANT"
+    cfg=$(timeout 10 rpm-ostree kargs 2>/dev/null) || return 1
+    respect_dma "$cfg"
+    # Match the IOMMU argument as a whole token. Keep the existing checks for other options.
+    if [[ " $WANT " == *" iommu=pt "* && " $cfg " != *" iommu=pt "* ]]; then return 1; fi
+  elif command -v rpm-ostree >/dev/null 2>&1; then cfg=$(rpm-ostree kargs 2>/dev/null)
   elif [ -f /etc/default/limine ]; then   # the generated entries, when found: /etc/default/limine alone is only the source
     cfg=""; c=$(find /boot /efi /boot/efi -maxdepth 4 -iname limine.conf 2>/dev/null | head -1); [ -n "$c" ] && cfg=$(cat "$c" 2>/dev/null)
     [ -n "$cfg" ] || cfg=$(cat /etc/default/limine 2>/dev/null)
@@ -111,8 +132,17 @@ edit(){ # $1 file, $2 sed script
   if cmp -s "$1" "$1.bak-egpu-buddy-$TS"; then rm -f "$1.bak-egpu-buddy-$TS"; echo "$1: no change (no matching line, or already up to date)"; return 1; fi
   echo "edited $1 (backup $1.bak-egpu-buddy-$TS)"; }
 if command -v rpm-ostree >/dev/null 2>&1; then                       # Bazzite / rpm-ostree images
+  if bazzite_dma_policy; then
+    if ! cur=$(timeout 10 rpm-ostree kargs 2>/dev/null) || [ -z "$cur" ]; then
+      echo "Cannot read rpm-ostree kernel arguments, refusing to guess the IOMMU policy" >&2
+      exit 1
+    fi
+    respect_dma "$cur"
+  else
+    cur=$(rpm-ostree kargs 2>/dev/null)
+  fi
   args=(); for p in $WANT; do args+=(--append-if-missing="$p"); done
-  cur=$(rpm-ostree kargs 2>/dev/null); case "$cur" in *pci=*) args+=(--delete-if-present="$(echo "$cur" | tr ' ' '\n' | grep '^pci=' | head -1)");; esac
+  case "$cur" in *pci=*) args+=(--delete-if-present="$(echo "$cur" | tr ' ' '\n' | grep '^pci=' | head -1)");; esac
   if [ $DRY = 1 ]; then echo "would run: rpm-ostree kargs ${args[*]}"; else rpm-ostree kargs "${args[@]}" && did=1; fi
 elif [ -f /etc/default/limine ]; then                                 # CachyOS Limine (limine-entry-tool regenerates limine.conf)
   # CachyOS writes its line as KERNEL_CMDLINE[default]+="..." (an append), which a plain = match never sees.
