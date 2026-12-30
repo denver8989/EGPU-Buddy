@@ -4,7 +4,13 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
-## 2026-12-30 — 0.7.325 prepared: PRs #16 + #17 (Labaman) merged, with follow-ups. Publish needs the owner's OK.
+## 2026-12-30 — 0.7.326: Bazzite + NVIDIA (report by SilverplayerX: Acer Predator Atlas 8, Bazzite 45 Testing, XG Mobile). Owner OK'd the release.
+- egpu-bazzite-driver follows /etc/nv-egpu-buddy/driver-dir (absent = 615); --save / --put-back for the way back; egpu-driver-trial has a Bazzite path; new installs start on 620; Driver Lab builds betas in the container.
+- egpu-session-env loads the NVIDIA settings on both eGPU routes; panel off after a start straight onto the eGPU. main.py: one broken byte no longer stops the support report (everyone).
+- Checked: 620.73.04 and 620.85.02 built for 7.3.9-ogc2.1.fc45; 620.73.04 installed inside the bazzite-deck:testing image. NOT on hardware: live driver switch, 620 in Game Mode, panel off, Smooth Motion in a game.
+- Open, not in this release: the owner's DP monitor stayed dark once when KWin stalled during the wake guard's replug (12-30 14:15).
+
+## 2026-12-30 — 0.7.325 RELEASED: PRs #16 + #17 (Labaman) merged, with follow-ups.
 - egpu-generic: no logout when KWin already draws on the eGPU, every AMD / Intel eGPU, all systems (was 83N6 + RX 9060 XT).
 - egpu-screen watch, class OneScreen: that logout also re-applied "one screen"; now done on monitor return / swap. Several screens turned on in KDE are kept and logged. AMD / Intel only.
 - Bazzite Game Mode hook: a saved screen that is not connected no longer hides a connected one; a custom hook file no longer stops the install.

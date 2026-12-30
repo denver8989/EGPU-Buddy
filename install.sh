@@ -242,6 +242,11 @@ if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" != 1 ] && [ ! -e /etc/nv-egpu-bud
    && ! pacman -Q nvidia-open-egpu-dkms >/dev/null 2>&1 && [ -f "$ROOT/packaging/nvidia-open-egpu-620/PKGBUILD" ] && want driver; then
   sudo mkdir -p /etc/nv-egpu-buddy && echo nvidia-open-egpu-620 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install: the NVIDIA driver 620 (the main driver)"
 fi
+# Bazzite likewise since 0.7.326 (absent = 615 there). An image that carries NVIDIA's own driver keeps the matching 615.
+if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" = 1 ] && [ ! -e /etc/nv-egpu-buddy/driver-dir ] && [ ! -d /var/lib/nvegpu/bazzite/ext ] \
+   && ! rpm -q nvidia-driver >/dev/null 2>&1 && want driver; then
+  sudo mkdir -p /etc/nv-egpu-buddy && echo nvidia-open-egpu-620 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install: the NVIDIA driver 620 (the main driver)"
+fi
 # the kept driver's tool: the 610 one re-linked the 610 image on exit, so a kept 615 trial fell back to 610 after every update
 # the chosen driver: a name under packaging/, or a Driver Lab beta's own folder (/var/lib/nvegpu/driver-beta/...)
 drvdir(){ local d; d=$(cat /etc/nv-egpu-buddy/driver-dir 2>/dev/null || echo nvidia-open-egpu); case "$d" in /*) echo "$d" ;; *) echo "$ROOT/packaging/$d" ;; esac; }
@@ -674,11 +679,11 @@ if want driver; then
     # built on the device in a Fedora container and merged over the read-only /usr as a system extension
     # (packaging/bazzite/egpu-bazzite-driver). Bazzite's handheld image has no NVIDIA driver of its own.
     BZ=$ROOT/packaging/bazzite
-    sudo bash -c 'set -e; L=/usr/local/lib/egpu-buddy/bazzite; mkdir -p "$L/nvidia-open-egpu-615"
+    sudo bash -c 'set -e; L=/usr/local/lib/egpu-buddy/bazzite; mkdir -p "$L"
       install -m755 "$1/egpu-bazzite-driver" /usr/local/sbin/egpu-bazzite-driver
       install -m644 "$1/fetch-kernel-devel.py" "$1/build-modules.sh" "$1/build-userspace.sh" "$L/"
-      install -m644 "$2"/PKGBUILD "$2"/*.patch "$L/nvidia-open-egpu-615/"
-      rm -rf "$L/nvidia-open-egpu-615/userspace"; cp -r "$2/userspace" "$L/nvidia-open-egpu-615/userspace"
+      for d in "$2" "$3"; do n=${d##*/}; rm -rf "$L/$n"; mkdir -p "$L/$n"   # both: the main driver and the one before it
+        install -m644 "$d"/PKGBUILD "$d"/*.patch "$L/$n/"; cp -r "$d/userspace" "$L/$n/userspace"; done
       # nouveau must never take the eGPU before the patched driver (the driver extension blacklists it once merged;
       # this covers the boot before that, and the kernel parameter the initramfs)
       printf "blacklist nouveau\nblacklist nova_core\nblacklist nova_drm\n" > /etc/modprobe.d/egpu-bazzite-no-nouveau.conf
@@ -695,7 +700,7 @@ if want driver; then
       command -v restorecon >/dev/null && restorecon /usr/local/sbin/egpu-bazzite-driver /usr/local/sbin/nvidia-egpu-hotplug.sh /etc/udev/rules.d/90-nvidia-egpu-hotplug.rules /etc/modprobe.d/egpu-nvidia-open.conf /etc/systemd/system/egpu-bazzite-driver-guard.service /etc/systemd/system/egpu-bazzite-boot-ok.service 2>/dev/null || true
       # a link left by 0.7.146 (merged LIVE under the session) is kept; the counter starts clean
       [ -L /etc/extensions/egpu-nvidia ] && { systemctl enable egpu-bazzite-driver-guard.service egpu-bazzite-boot-ok.service >/dev/null 2>&1; mkdir -p /var/lib/nvegpu/bazzite; echo 0 > /var/lib/nvegpu/bazzite/boot-attempts; } || true
-      udevadm control --reload 2>/dev/null || true' _ "$BZ" "$ROOT/packaging/nvidia-open-egpu-615"
+      udevadm control --reload 2>/dev/null || true' _ "$BZ" "$ROOT/packaging/nvidia-open-egpu-620" "$ROOT/packaging/nvidia-open-egpu-615"
     say "== Bazzite: building the patched NVIDIA driver (10-20 minutes the first time: about 1 GB of downloads)"
     sudo env EGPU_DRIVER_FORCE="${EGPU_DRIVER_FORCE:-0}" /usr/local/sbin/egpu-bazzite-driver --build; brc=$?
     case $brc in
@@ -744,6 +749,12 @@ if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" != 1 ] && [ "${DRIVER_FAILED:-0}"
     # new main version; the switch moves it (Safe Detach, build, attach, check, the one before back on failure)
     [ -e "/var/lib/nvegpu/driver-update-$_mpv-offered" ] || { sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 "/var/lib/nvegpu/driver-update-$_mpv-offered" && say "== the main driver is now $_mpv (this machine runs $_ipv): the plugin offers the update in Game Mode (eGPU on, no game running)"; }
   elif grep -qxE 'nvidia-open-egpu-620|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620   # on 620 or a beta
+  elif [ ! -e /var/lib/nvegpu/driver-switch-620-done ]; then sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 && say "== driver 620 is now the main driver: the plugin offers the switch in Game Mode (eGPU on, no game running)"; fi
+fi
+
+# Bazzite: the same offer since 0.7.326, for a machine on 615 with our driver in place
+if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" = 1 ] && [ "${DRIVER_FAILED:-0}" != 1 ] && [ -d /var/lib/nvegpu/bazzite/ext ] && ! rpm -q nvidia-driver >/dev/null 2>&1; then
+  if grep -qxE 'nvidia-open-egpu-620|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620
   elif [ ! -e /var/lib/nvegpu/driver-switch-620-done ]; then sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 && say "== driver 620 is now the main driver: the plugin offers the switch in Game Mode (eGPU on, no game running)"; fi
 fi
 
