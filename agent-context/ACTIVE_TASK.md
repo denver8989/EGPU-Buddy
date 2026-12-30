@@ -4,6 +4,9 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-30 — 0.7.327: PR #18 (Labaman) merged: Bazzite + AMD / Intel, no iommu=pt when iommu.passthrough=0 is set. Owner OK'd the release.
+- Not covered: CachyOS (its eac-setup sets iommu.passthrough=0 only in its own EAC boot entry). Issue #19 open: plugin updates write kernel parameters without asking (EGPU_AUTO_YES=1); show the changes first, preview to the owner before building.
+
 ## 2026-12-30 — 0.7.326: Bazzite + NVIDIA (report by SilverplayerX: Acer Predator Atlas 8, Bazzite 45 Testing, XG Mobile). Owner OK'd the release.
 - egpu-bazzite-driver follows /etc/nv-egpu-buddy/driver-dir (absent = 615); --save / --put-back for the way back; egpu-driver-trial has a Bazzite path; new installs start on 620; Driver Lab builds betas in the container.
 - egpu-session-env loads the NVIDIA settings on both eGPU routes; panel off after a start straight onto the eGPU. main.py: one broken byte no longer stops the support report (everyone).

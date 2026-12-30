@@ -1,3 +1,8 @@
+0.7.327 — Bazzite with an AMD or Intel eGPU: your own memory protection setting is kept.
+
+- Fixed: updates added `iommu=pt` even when you had set `iommu.passthrough=0`, which made Bazzite's anti-cheat check fail. If an earlier update already added it, it has to be removed once by hand. (Bazzite, AMD and Intel eGPUs; everything else unchanged.)
+- Contributor: thank you to [Labaman](https://github.com/Labaman), who found and fixed this ([PR #18](https://github.com/denver8989/EGPU-Buddy/pull/18)).
+
 0.7.326 — Bazzite: the current NVIDIA drivers, and NVIDIA settings that work in Game Mode.
 
 - New: the main driver 620.73.04 and the beta 620.85.02 are now available on Bazzite. A device on 615 is offered the switch in Game Mode; if the new driver does not come up, the previous one is put back. Tested in a Bazzite container, not yet on a Bazzite handheld. (Bazzite, NVIDIA eGPUs.)
