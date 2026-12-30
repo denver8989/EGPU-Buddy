@@ -1,4 +1,4 @@
-"""Replay a dock hotplug across sleep without running systemd or touching hardware."""
+"""Replay monitor and dock hotplugs, with and without sleep, without running systemd or touching hardware."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,7 +12,7 @@ class ResumeAttach(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.env = dict(PATH="/usr/bin:/bin", GPU="amd", PCI="0000:09:00.0", PID="77", NOW="100",
+        self.env = dict(PATH="/usr/bin:/bin", GPU="amd", PCI="0000:09:00.0", PID="77",
                         OUTPUTS="DP-8", TRACK="egpu-buddy", GAME="0")
         for d in ("state", "sys/class/drm/card12", "pci/0000:09:00.0/power", "proc/77/fd", "dev/dri"):
             (self.root / d).mkdir(parents=True)
@@ -24,13 +24,12 @@ class ResumeAttach(unittest.TestCase):
         self.route("eDP-2", "card2")
 
         source = SOURCE.read_text()
-        helpers = source[source.index("SLEEP_ROUTE="):source.index("session_on_card(){")]
+        helpers = source[source.index("game_mode_in_place(){"):source.index("session_on_card(){")]
         attach = source.split("\nbringup|attach)\n")[1].split("  # boot / login screen:")[0]
         presleep = source.split("\npresleep)\n")[1].split("\n  ;;")[0]
         resume = source.split("\nresume)\n")[1].split('  # (no DDC/CI')[0]
         self.script = helpers + """
 set -u
-awake_seconds(){ echo "$NOW"; }
 pgrep(){ echo "$PID"; }
 egpu_find(){ echo "$PCI $GPU card12"; }
 egpu_connected_outputs(){ echo "$OUTPUTS"; }
@@ -78,65 +77,74 @@ presleep)
         self.assertEqual(result.returncode, rc, result.stderr)
         return result.stdout
 
-    def test_hotplug_before_and_after_resume(self):
-        for gpu in ("amd", "intel"):
-            for port, card in (("eDP-2", "card2"), ("DP-8", "card12"), ("HDMI-A-1", "card12")):
-                with self.subTest(gpu=gpu, port=port):
-                    self.env.update(GPU=gpu, OUTPUTS="HDMI-A-1" if port.startswith("HDMI") else "DP-8")
-                    self.route(port, card)
-                    self.invoke("presleep")
-                    for event in ("attach", "resume", "attach", "attach"):
-                        result = self.invoke(event, NOW="106")
-                        if event == "attach":
-                            self.assertIn("skipping automatic restart", result)
-                        self.assertFalse((self.root / "calls").exists())
-                        self.assertFalse((self.root / "state/moved").exists())
+    def calls(self):
+        p = self.root / "calls"
+        return p.read_text().split() if p.exists() else []
+
+    def test_session_in_place_is_left_alone(self):
+        for sleep in (True, False):   # after a wake, and a monitor turned off and on with no sleep at all
+            for gpu in ("amd", "intel"):
+                for port, card in (("eDP-2", "card2"), ("DP-8", "card12"), ("HDMI-A-1", "card12")):
+                    with self.subTest(gpu=gpu, port=port, sleep=sleep):
+                        self.setUp()
+                        self.env.update(GPU=gpu, OUTPUTS="HDMI-A-1" if port.startswith("HDMI") else "DP-8")
+                        self.route(port, card)
+                        if sleep:
+                            self.invoke("presleep")
+                        self.assertIn("skipping automatic restart", self.invoke("attach"))
+                        self.assertTrue((self.root / "state/moved").exists())
+                        for event in ("resume", "attach"):
+                            self.invoke(event)
+                        self.assertEqual(self.calls(), [])
 
     def test_attach_still_runs(self):
-        self.invoke("presleep")
-        for case in (dict(manual="1"), dict(force="--force"), dict(PID="78"), dict(PID="77\n78"),
-                     dict(NOW="161"), dict(OUTPUTS="DP-9"), dict(TRACK="nv-gpu-buddy"), dict(GPU="intel")):
+        self.route("DP-8", "card12")
+        for case in (dict(manual="1"), dict(force="--force"), dict(PID="77\n78"), dict(OUTPUTS="DP-9"), dict(TRACK="nv-gpu-buddy")):
             with self.subTest(case=case):
                 self.invoke("attach", **case)
-                self.assertEqual((self.root / "calls").read_text(), "switch\nwake\n")
+                self.assertEqual(self.calls(), ["switch", "wake"])
                 (self.root / "calls").unlink()
                 (self.root / "state/moved").unlink()
 
+    def test_session_not_in_place(self):
+        for port, card in (("DP-8", "card2"), ("DP-9", "card12"), ("eDP-2", "card12")):   # wrong card, unknown screen
+            with self.subTest(port=port, card=card):
+                self.setUp(); self.route(port, card)
+                self.invoke("attach")
+                self.assertEqual(self.calls(), ["switch", "wake"])
+
     def test_same_card_number_after_replug(self):
-        self.invoke("presleep")
+        self.route("DP-8", "card12")
         card = self.root / "dev/dri/card12"
         card.rename(card.with_suffix(".old"))
         card.touch()
+        fd = self.root / "proc/77/fd/9"   # an open file stays on the old device node
+        fd.unlink()
+        fd.symlink_to(card.with_suffix(".old"))
         self.invoke("attach")
-        self.assertTrue((self.root / "calls").exists())
+        self.assertEqual(self.calls(), ["switch", "wake"])
 
-    def test_no_snapshot_defers_to_game_guard(self):
+    def test_running_game_defers_the_move(self):
+        self.route("DP-8", "card2")
         self.invoke("attach", GAME="1", rc=3)
-        self.assertEqual((self.root / "calls").read_text(), "switch\n")
+        self.assertEqual(self.calls(), ["switch"])
         self.assertFalse((self.root / "state/moved").exists())
 
     def test_pending_detach(self):
-        self.invoke("presleep")
         self.write("state/pending", "1")
         self.assertIn("detach in progress", self.invoke("attach"))
-        self.assertFalse((self.root / "calls").exists())
+        self.assertEqual(self.calls(), [])
 
-    def test_no_dock_at_sleep(self):
+    def test_dock_not_set_up_yet(self):
         (self.root / "state/generic-attached").unlink()
-        self.invoke("presleep")
         self.invoke("attach")
-        self.assertTrue((self.root / "calls").exists())
+        self.assertEqual(self.calls(), ["switch", "wake"])
 
     def test_changed_selection(self):
-        self.invoke("presleep")
         self.write("state/game-screen", "DP-8")
         self.invoke("attach")
-        self.assertTrue((self.root / "calls").exists())
+        self.assertEqual(self.calls(), ["switch", "wake"])
 
-    def test_no_matching_fd_invalidates_previous_sleep(self):
-        self.invoke("presleep")
-        self.route("eDP-2", "card12")
-        self.invoke("presleep")
-        self.route("eDP-2", "card2")
-        self.invoke("attach")
-        self.assertTrue((self.root / "calls").exists())
+
+if __name__ == "__main__":
+    unittest.main()

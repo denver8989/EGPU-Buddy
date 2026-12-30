@@ -4,6 +4,10 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-31: PR #21 merged and widened, NOT released; PR #20 waiting
+- #21 (Game Mode restart on a monitor event, AMD / Intel): game_mode_in_place runs at any time, no sleep snapshot. Simulated; Labaman tested their own version after sleep on SteamOS. Ask them to test monitor off / on after a boot with the eGPU.
+- #20 (panel off, DP monitor standby, HDR reset, AMD / Intel): reviewed, code OK, NVIDIA identical in 48 egpu-panel cases, touchpad picture not affected. Waiting: does the gamescope teardown crash happen without it? Then merge (RELEASE-NOTES.md will conflict) and release both together (owner agreed to hold the release for this).
+
 ## 2026-12-31: 0.7.329 (owner: "release it with his pr now"; no new PR from Labaman was open, so it is not in it)
 - egpu-kernel-cmdline: dma_blocker / respect_dma for AMD / Intel on every system; --choices prints "iommu=pt blocked SETTING"; KernelModal greys it out. Labaman confirmed the 0.7.328 window on SteamOS 3.9.10 (Legion Go S + RX 9060 XT).
 - Not on hardware: the greyed-out row. Next: Labaman's general AMD PR when it is opened.

@@ -1,7 +1,7 @@
-Unreleased — Game Mode resume with AMD and Intel eGPUs
+Unreleased — Game Mode with AMD and Intel eGPUs
 
-- A monitor hotplug event on wake could restart Game Mode even when the session, dock and selected screen had not changed. Buddy now skips this redundant automatic Attach. Manual Attach is unchanged.
-- On SteamOS with a Legion Go S and RX 9060 XT, Gamescope kept its PID across sleep in each of two tests with the built-in screen selected and the display changes from #20 installed. Intel eGPUs were tested in simulation only.
+- Fixed: waking the device, or turning the monitor off and on, could restart Game Mode when the eGPU was connected at startup. Tested on SteamOS with a Legion Go S and RX 9060 XT after sleep, with the handheld screen selected; the rest in simulation. (AMD and Intel eGPUs, every system; NVIDIA unchanged.)
+- Contributor: thank you to [Labaman](https://github.com/Labaman), who found and fixed this ([PR #21](https://github.com/denver8989/EGPU-Buddy/pull/21)).
 
 0.7.329 — The memory access startup setting is only offered where it does something.
 
