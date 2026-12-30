@@ -927,10 +927,24 @@ json.dump(d,open(p,"w"))' /var/lib/nvegpu/touchpad.json "$_tp_k" "$_tp_v"
     [ "$(cat "$c/status" 2>/dev/null)" = connected ] || die "not connected: $1"
     # The kernel announces "detect" only at its next 10 s output poll: 12 s without a signal, and the X49 falls back
     # asleep within that (2026-12-24). So announce the change ourselves; KWin then lights the screen at once.
+    # A busy KWin can take seconds for either step (2026-12-30: 11 s dark, the monitor was asleep again). So: wait until
+    # the screen is really off, announce until it is lit, and go once more when that took too long for the monitor.
+    # ponytail: 8 s = the X49 V's limit (asleep after about 11 s), not known for other monitors.
+    lit(){ [ "$(cat "$c/enabled" 2>/dev/null)" = enabled ] && [ "$(cat "$c/dpms" 2>/dev/null)" = On ]; }
     trap 'echo detect > "$c/status"' EXIT
-    echo off > "$c/status"; sleep 1; echo detect > "$c/status"
+    for try in 1 2; do
+      t0=${EPOCHREALTIME/[.,]/}; echo off > "$c/status"; sleep 1
+      seen=0; for _ in {1..16}; do lit || { seen=1; break; }; sleep 0.25; done
+      echo detect > "$c/status"
+      ok=0; for i in {0..23}; do
+        [ $((i % 4)) != 0 ] || echo change > "/sys/class/drm/${1%%-*}/uevent"
+        sleep 0.25; lit && { ok=1; break; }; done
+      ms=$(( (${EPOCHREALTIME/[.,]/} - t0) / 1000 ))
+      logger -t egpu-dp-replug "$1 try $try: desktop dropped it=$seen, lit again=$ok, $ms ms" 2>/dev/null || true
+      [ "$seen$ok" = 11 ] && [ "$ms" -le 8000 ] && break
+    done
     trap - EXIT
-    echo change > "/sys/class/drm/${1%%-*}/uevent"
+    [ "$ok" = 1 ] || die "$1 is still dark after the replug"
     ;;
   emergency-console)
     # eGPU yank lifeboat: switch the foreground VT to tty3 (fbcon deferred-takeover fires on
