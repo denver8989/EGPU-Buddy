@@ -942,6 +942,20 @@ else
     unset _pc
   fi
   unset _gk
+  # AMD / Intel install, eGPU connected but no monitor on it: gamescope drives the first graphics card Vulkan lists unless
+  # one is named, and on the eGPU it made a virtual screen nobody sees: Game Mode running, handheld black (Legion Go S 83N6 +
+  # RX 9060 XT, Bazzite; Labaman, PR #17). Same gamescope here, so the handheld's card is named (the shim adds only that).
+  # (gen_card is filled in by generic_egpu_ready above; not with the touchpad picture, which starts its own gamescope)
+  if [ "$detach_mode" != 1 ] && [ -z "${GAMESCOPE_KEEP_CONNECTOR:-}" ] && [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+     [ -n "${gen_card:-}" ] && [ "${gen_vendor:-}" != nvidia ]; then
+    _hc=$(basename "$(ls -d /sys/class/drm/card[0-9]*-"$PANEL" 2>/dev/null | head -1)"); _hc=/sys/class/drm/${_hc%%-*}/device
+    if [ -r "$_hc/vendor" ] && [ -r "$_hc/device" ]; then
+      export NV_EGPU_GAMESCOPE_GENERIC_VK="$(cut -c3- "$_hc/vendor"):$(cut -c3- "$_hc/device")"
+      export PATH="$SHIM_DIR:/usr/local/sbin:/usr/local/bin:/usr/bin:/bin"
+      log "no monitor on the eGPU ${gen_bdf:-}: Game Mode on the handheld's card $NV_EGPU_GAMESCOPE_GENERIC_VK"
+    fi
+    unset _hc
+  fi
   if [ "$detach_mode" = 1 ]; then
     # pin gamescope + Vulkan/EGL to the built-in AMD card so nothing in this session holds the eGPU nodes
     _amd=$(basename "$(ls -d /sys/class/drm/card[0-9]*-"$PANEL" 2>/dev/null | head -1)"); _amd=${_amd%%-*}; [ -n "$_amd" ] && _amd=/dev/dri/$_amd

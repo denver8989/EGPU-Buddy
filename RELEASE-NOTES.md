@@ -3,7 +3,8 @@
 - Fixed: turning the monitor off and on, or reconnecting it, could log you out of the desktop although it was already running on the eGPU. (AMD and Intel eGPUs.)
 - Fixed: after reconnecting or swapping the monitor, the handheld's screen could stay on beside it and cost performance. Only the monitor stays on now. If you turned on both screens in KDE's settings, they stay on. (AMD and Intel eGPUs.)
 - Fixed: Game Mode could start on the wrong graphics card. (Bazzite, AMD and Intel eGPUs over USB4.)
-- Fixed: Game Mode could start with a black screen when the dock had no monitor. (Bazzite, Legion Go S 83N6 with an RX 9060 XT.)
+- Fixed: Game Mode could start with a black screen when the dock had no monitor. (AMD and Intel eGPUs.)
+- Fixed: the RX 9070 and 9070 XT now get the same protection against freezes in Game Mode as on SteamOS and CachyOS. (Bazzite.)
 - Contributor: thank you to [Labaman](https://github.com/Labaman), who found and fixed the needless logout ([PR #16](https://github.com/denver8989/EGPU-Buddy/pull/16)) and both Game Mode problems ([PR #17](https://github.com/denver8989/EGPU-Buddy/pull/17)).
 
 0.7.324 — The desktop picks the right graphics card and screen after a detach, a crash or a missing monitor.

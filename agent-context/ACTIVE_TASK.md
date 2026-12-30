@@ -8,7 +8,9 @@
 - egpu-generic: no logout when KWin already draws on the eGPU, every AMD / Intel eGPU, all systems (was 83N6 + RX 9060 XT).
 - egpu-screen watch, class OneScreen: that logout also re-applied "one screen"; now done on monitor return / swap. Several screens turned on in KDE are kept and logged. AMD / Intel only.
 - Bazzite Game Mode hook: a saved screen that is not connected no longer hides a connected one; a custom hook file no longer stops the install.
-- Not on hardware yet. Open: no-monitor Game Mode on AMD outside 83N6 + 9060 XT; RX 9070 workarounds missing on Bazzite; OCuLink.
+- Game Mode without a monitor on the eGPU: gamescope is told to use the handheld's card, every AMD / Intel eGPU (Bazzite hook; nv-egpu-gamescope-session on SteamOS / CachyOS).
+- RX 9070 / 9070 XT on Bazzite: the hook runs egpu-generic rebar before gamescope and sets the empty DXVK / VKD3D config (it only ever existed in the SteamOS / CachyOS session script; PR #17 removed nothing).
+- Not on hardware yet. Open: OCuLink on Bazzite (hook needs the kernel's "removable" mark); the DXVK / VKD3D buffer settings other AMD cards get on SteamOS / CachyOS are not set on Bazzite.
 
 ## 2026-12-29 — 0.7.324 prepared (PR #15 merged + two follow-ups), publish needs the owner's OK
 - egpu-kwin-env (Bazzite, NVIDIA eGPU): result names only an NVIDIA card with no connected screen -> pinned to the handheld (KWin + mesa). Monitor returning: egpu-hotplug-mount's crosstalk check re-logs onto the eGPU.

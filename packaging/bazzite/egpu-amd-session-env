@@ -15,7 +15,7 @@ _egpu_bz_generic() {
     failures=$(timeout 1 wc -l /tmp/chimeraos-short-session-tracker 2>/dev/null) || return 0
     [[ $failures =~ ^[[:space:]]*[0-3][[:space:]] ]] || return 0
   fi
-  local panel_card="" docks=0 rx_present=0
+  local panel_card="" docks=0
   for port in /sys/class/drm/card[0-9]*-eDP-*; do
     [[ -r $port/status && $(<"$port/status") == connected ]] || continue
     [[ -z $panel ]] || return 0
@@ -25,6 +25,22 @@ _egpu_bz_generic() {
   done
   [[ -n $panel ]] || return 0
   [[ ! -r /var/lib/nvegpu/game-screen ]] || pick=$(</var/lib/nvegpu/game-screen)
+  # RX 9070 / 9070 XT (1002:7550) with a monitor: its full memory window before gamescope opens the card, as the SteamOS /
+  # CachyOS session does (egpu-generic rebar: at most once per boot, only while nothing uses the card). The driver restarts
+  # for it, so the card and its screens are looked up afterwards. Without it the card's copy engine hung behind a USB4 dock.
+  for card in /sys/class/drm/card[0-9]*; do
+    [[ ${card##*/} =~ ^card[0-9]+$ ]] && grep -qsx removable "$card/device/removable" || continue
+    grep -qsx 0x1002 "$card/device/vendor" && grep -qsx 0x7550 "$card/device/device" || continue
+    grep -qsx connected "$card"-*/status || continue
+    device=$(readlink -f "$card/device")
+    timeout 150 sudo -n /usr/local/sbin/egpu-generic rebar >/dev/null 2>&1 || true
+    for ((failures = 0; failures < 15; failures++)); do
+      grep -qsx connected "$device"/drm/card*/card*-*/status && break
+      sleep 1
+    done
+    udevadm settle -t 5 2>/dev/null || true   # the new device file belongs to this user only once udev is done with it
+    break
+  done
   # A saved screen that is not connected anywhere: any eGPU screen will do, as on SteamOS / CachyOS.
   if [[ -n $pick && $pick != "$panel" ]] && ! grep -qsx connected /sys/class/drm/card[0-9]*-"$pick"/status; then pick=""; fi
   if [[ $pick == "$panel" ]]; then OUTPUT_CONNECTOR=$panel; fi
@@ -37,7 +53,6 @@ _egpu_bz_generic() {
     [[ $vendor == 0x1002 || $vendor == 0x8086 ]] || continue
     [[ $device =~ ^0x[[:xdigit:]]{4}$ ]] || continue
     docks=$((docks + 1))
-    if [[ $vendor == 0x1002 && $device == 0x7590 ]]; then rx_present=1; fi
     for port in "$card"-DP-* "$card"-HDMI-A-*; do
       [[ -r $port/status && $(<"$port/status") == connected ]] || continue
       name=${port#"$card"-}
@@ -50,27 +65,30 @@ _egpu_bz_generic() {
     done
   done
   if [[ -z $adapter ]]; then
-    # Gamescope can otherwise select a headless RX and create a virtual screen.
-    if [[ $docks == 1 && $rx_present == 1 ]] &&
-       grep -qsx 83N6 /sys/class/dmi/id/product_name &&
-       grep -qsx 0x1002 "$panel_card/device/vendor" &&
-       grep -qsx 0x15bf "$panel_card/device/device" &&
-       [[ -r /dev/dri/${panel_card##*/} && -w /dev/dri/${panel_card##*/} ]]; then
-      # Keep a saved output on another GPU available to the stock session.
-      # If the saved monitor is absent, use the panel for this launch only.
+    # Gamescope can otherwise select the eGPU although nothing is shown there, and create a virtual screen (black panel).
+    # Name the handheld's card: no monitor on the eGPU, or a screen of the handheld itself was picked.
+    if [[ $docks == 1 && -r $panel_card/device/vendor && -r $panel_card/device/device &&
+          -r /dev/dri/${panel_card##*/} && -w /dev/dri/${panel_card##*/} ]]; then
+      # A saved screen on yet another GPU stays with the stock session.
       if [[ -n $pick && $pick != "$panel" ]]; then
-        [[ $pick =~ ^(DP|HDMI-A)-[0-9]+(-[0-9]+)*$ ]] || return 0
-        for port in /sys/class/drm/card[0-9]*-"$pick"; do
-          [[ -r $port/status && $(<"$port/status") == connected ]] && return 0
-        done
+        grep -qsx connected "$panel_card-$pick/status" || return 0
+        OUTPUT_CONNECTOR="$pick,$panel"
+      elif [[ -z $pick ]]; then
+        OUTPUT_CONNECTOR="*,$panel"   # as stock: a screen on the handheld's USB-C (XR glasses) first
       fi
-      VULKAN_ADAPTER=1002:15bf
-      OUTPUT_CONNECTOR=$panel
+      vendor=$(<"$panel_card/device/vendor")
+      device=$(<"$panel_card/device/device")
+      VULKAN_ADAPTER=${vendor#0x}:${device#0x}
     fi
     return 0
   fi
   VULKAN_ADAPTER=$adapter
   OUTPUT_CONNECTOR="$out,$panel"
+  # RX 9070 / 9070 XT: Proton's own buffer placement, set but empty as on SteamOS / CachyOS; a value the user set is kept
+  if [[ $adapter == 1002:7550 ]]; then
+    VKD3D_CONFIG=${VKD3D_CONFIG-}
+    DXVK_CONFIG=${DXVK_CONFIG-}
+  fi
 }
 _egpu_bz_generic
 unset -f _egpu_bz_generic

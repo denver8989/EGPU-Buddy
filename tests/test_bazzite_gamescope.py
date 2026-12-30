@@ -16,7 +16,11 @@ class Session(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.env = dict(PATH="/usr/bin:/bin", HOME=tmp.name, USER_HOME=tmp.name,
+        # never the real sudo / udevadm: the stand-in records the call and runs the "driver restart" of the test
+        for name, body in [("sudo", 'echo "$*" >> "$HOME/sudo.log"; [ ! -e "$HOME/reprobe" ] || . "$HOME/reprobe"'), ("udevadm", ":")]:
+            self.write("bin/" + name, "#!/bin/bash\n" + body)
+            (self.root / "bin" / name).chmod(0o755)
+        self.env = dict(PATH=tmp.name + "/bin:/usr/bin:/bin", HOME=tmp.name, USER_HOME=tmp.name,
                         XDG_RUNTIME_DIR=tmp.name, ROOT=str(ROOT), AS_ROOT="0")
         self.write("etc/os-release", "ID=bazzite")
         self.write("etc/nv-egpu-buddy/gpu-vendor", "amd")
@@ -36,6 +40,7 @@ class Session(unittest.TestCase):
         for key, value in [("removable", "removable"), ("vendor", vendor), ("device", device)]:
             self.write(f"sys/class/drm/{card}/device/{key}", value)
         self.write(f"sys/class/drm/{card}-{port}/status", "connected")
+        self.write(f"sys/class/drm/{card}/device/drm/{card}/{card}-{port}/status", "connected")   # the same, seen from the card
 
     def shell(self, script, **env):
         return subprocess.check_output(["bash", "-eu", "-c", script], text=True,
@@ -72,9 +77,9 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
         self.write(status, "disconnected")
         self.assertEqual(self.route(), "1002:15bf|eDP-2")
         self.write(pick, "DP-2")  # Still available on the built-in GPU.
-        self.assertEqual(self.route(), "|")
+        self.assertEqual(self.route(), "1002:15bf|DP-2,eDP-2")
         self.write(pick, "DP-8")
-        self.assertEqual(self.route(), "1002:15bf|eDP-2")
+        self.assertEqual(self.route(), "1002:15bf|*,eDP-2")
         self.assertEqual(self.route(OUTPUT_CONNECTOR="custom"), "|custom")
         self.write(status, "connected")
         self.assertEqual(self.route(), "1002:7590|DP-8,eDP-2")
@@ -95,7 +100,7 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
             self.write(marker, "")
             self.assertEqual(self.route(), "|")
             (self.root / marker).unlink()
-        self.assertEqual(self.route(), "1002:15bf|eDP-2")
+        self.assertEqual(self.route(), "1002:15bf|*,eDP-2")
         self.dock(card="card8")
         self.write("sys/class/drm/card8-DP-8/status", "disconnected")
         self.assertEqual(self.route(), "|")
@@ -106,31 +111,67 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
         self.dock()
         status = "sys/class/drm/card7-DP-8/status"
         self.write(status, "disconnected")
-        self.assertEqual(self.route(), "1002:15bf|eDP-2")
+        self.assertEqual(self.route(), "1002:15bf|*,eDP-2")
         self.assertEqual(self.route(VULKAN_ADAPTER="custom"), "custom|")
         self.write(status, "connected")
         self.assertEqual(self.route(), "1002:7590|DP-8,eDP-2")
 
-    def test_legion_fallback_scope(self):
-        self.dock()
-        self.write("sys/class/drm/card7-DP-8/status", "disconnected")
-        values = {
-            "sys/class/dmi/id/product_name": "83N6",
-            "sys/class/drm/card12/device/vendor": "0x1002",
-            "sys/class/drm/card12/device/device": "0x15bf",
-            "sys/class/drm/card7/device/device": "0x7590",
-            "etc/nv-egpu-buddy/gpu-vendor": "amd",
-            "etc/os-release": "ID=bazzite",
-        }
-        for path, value in values.items():
+    def handheld(self, vendor="0x1002", device="0x15bf"):
+        self.write("sys/class/drm/card12/device/vendor", vendor)
+        self.write("sys/class/drm/card12/device/device", device)
+
+    def test_no_monitor_any_card(self):
+        for hv, hd in [("0x1002", "0x15bf"), ("0x1002", "0x150e"), ("0x8086", "0x64a0")]:
+            for ev, ed in [("0x1002", "0x7590"), ("0x1002", "0x73bf"), ("0x1002", "0x7550"), ("0x8086", "0xe20b")]:
+                with self.subTest(handheld=hd, egpu=ed):
+                    self.handheld(hv, hd)
+                    self.dock(vendor=ev, device=ed)
+                    self.write("sys/class/drm/card7-DP-8/status", "disconnected")
+                    self.assertEqual(self.route(), f"{hv[2:]}:{hd[2:]}|*,eDP-2")
+        self.assertFalse((self.root / "sudo.log").exists())   # no monitor: the card is not touched
+        for path, value in [("etc/nv-egpu-buddy/gpu-vendor", "nvidia"), ("etc/os-release", "ID=cachyos"), ("etc/nv-egpu-buddy/track", "nv-gpu-buddy")]:
+            old = (self.root / path).read_text().strip() if (self.root / path).exists() else ""
             self.write(path, value)
-        for path, value in values.items():
-            with self.subTest(path=path):
-                self.write(path, "other")
-                self.assertEqual(self.route(), "|")
-                self.write(path, value)
-        self.write("etc/nv-egpu-buddy/track", "nv-gpu-buddy")
+            self.assertEqual(self.route(), "|")
+            self.write(path, old)
+
+    def test_handheld_usb_c_screen_picked(self):
+        self.handheld()
+        self.dock()
+        self.write("var/lib/nvegpu/game-screen", "DP-2")
+        self.assertEqual(self.route(), "1002:15bf|DP-2,eDP-2")
+
+    def config(self, **env):
+        return self.shell("set -a\n" + self.script + """
+set +a
+bash -c 'echo "$VULKAN_ADAPTER [${VKD3D_CONFIG-unset}] [${DXVK_CONFIG-unset}]"'
+""", **env)
+
+    def test_rx9070(self):
+        self.handheld()
+        self.dock()
+        self.assertEqual(self.config(), "1002:7590 [unset] [unset]")      # other cards: nothing extra
+        self.assertFalse((self.root / "sudo.log").exists())
+        self.dock(device="0x7550")
+        self.assertEqual(self.config(), "1002:7550 [] []")                # set but empty
+        self.assertEqual((self.root / "sudo.log").read_text(), "-n /usr/local/sbin/egpu-generic rebar\n")
+        self.assertEqual(self.config(DXVK_CONFIG="mine"), "1002:7550 [] [mine]")
+        self.write("egpu-detach-mode", "")
+        (self.root / "sudo.log").unlink()
         self.assertEqual(self.route(), "|")
+        self.assertFalse((self.root / "sudo.log").exists())           # never during a Safe Detach
+
+    def test_rx9070_comes_back_renamed(self):
+        self.handheld()
+        self.dock(device="0x7550")
+        self.write("var/lib/nvegpu/game-screen", "DP-8")
+        r = self.root
+        self.write("reprobe", f"""rm -rf {r}/sys/class/drm/card7 {r}/sys/class/drm/card7-DP-8 {r}/dev/dri/card7
+mkdir -p {r}/sys/class/drm/card9/device {r}/sys/class/drm/card9-DP-9; touch {r}/dev/dri/card9
+cd {r}/sys/class/drm/card9/device; echo removable > removable; echo 0x1002 > vendor; echo 0x7550 > device
+echo connected > {r}/sys/class/drm/card9-DP-9/status
+mkdir -p {r}/sys/class/drm/card7/device/drm/card9/card9-DP-9; echo connected > {r}/sys/class/drm/card7/device/drm/card9/card9-DP-9/status""")
+        self.assertEqual(self.route(), "1002:7550|DP-9,eDP-2")
 
     def test_missing_node_or_panel(self):
         self.dock()
