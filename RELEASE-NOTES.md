@@ -1,3 +1,8 @@
+0.7.332 — The desktop app's support report does what the plugin's does.
+
+- New: "Support report" in the desktop app saves the report, then opens the GitHub issue (QR code or button), sends the report to your phone on the same Wi-Fi, or shows the file. (Every graphics card and system, NV GPU Buddy too.)
+- Changed: the "Save EGPU Buddy report" icon is gone from the desktop. It stays in the app menu.
+
 0.7.331 — Game Mode turns off the screen you are not using on AMD and Intel eGPUs.
 
 - New: the handheld screen switches off when Game Mode is on the eGPU monitor, and stays off after waking. When Game Mode is on the handheld screen, a single DisplayPort monitor goes to sleep. (AMD and Intel eGPUs on AMD and Intel handhelds, every system; NVIDIA unchanged.)

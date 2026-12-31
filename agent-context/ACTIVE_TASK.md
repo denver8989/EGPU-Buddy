@@ -4,6 +4,10 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-31: 0.7.332 on master, NOT released (waiting for the owner's OK): desktop app "Support report" window
+- Owner: too many desktop icons, app lacked the plugin's report options; preview approved ("ok"). Report icon off the desktop (installers delete it on update), stays in the app menu. desktop-app/qrcode.js = qrcode-generator (MIT); both installers copy it (without it the QML window does not open).
+- Backend reuses the plugin's main.py (_issue_url, _share_file). Tested: tests/test_desktop_report.py, clicked through on a virtual screen (both QR codes read back, phone download identical). Not tried on the owner's real desktop or with a real phone.
+
 ## 2026-12-31: 0.7.331 = PR #20 merged (owner: "ok"); replaces the "#20 waiting" entry below (#21 went out in 0.7.330)
 - Labaman: the 10 s session-close hang also happens without #20; the double free was only seen with it. Both match a gamescope bug (wlsession_close_kms without the wlserver lock, two threads on libseat's sd_bus), fixed upstream in a0e8076aca (3.17.1+). SteamOS had 3.16.30.2. The helper is a separate process; a timing effect is not ruled out.
 - Not on hardware: Intel, CachyOS, the HDR reset, the final revision on Bazzite.

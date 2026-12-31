@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Qt.labs.platform as Platform
+import "qrcode.js" as QR
 
 ApplicationWindow {
     id: win
@@ -234,6 +235,53 @@ ApplicationWindow {
         onAccepted: win.act("set-screen", { connector: confirmScreen.pick.name })
     }
 
+    // Support report: the plugin's page (GitHub issue with the summary filled in, the full file to a phone), plus buttons for this computer
+    component QrBox: Rectangle {
+        property string text; property bool ready: text !== ""
+        Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 210; Layout.preferredHeight: 210; radius: 6; color: ready ? "#ffffff" : "transparent"; border.color: palette.mid; border.width: ready ? 0 : 1
+        function svg(t) { var q = QR.qrcode(0, "L"); q.addData(t); q.make(); return "data:image/svg+xml;utf8," + encodeURIComponent(q.createSvgTag({ cellSize: 3, margin: 3, scalable: true })) }
+        Image { anchors.fill: parent; visible: parent.ready; source: parent.ready ? parent.svg(parent.text) : ""; sourceSize.width: 630; sourceSize.height: 630 }
+    }
+    component Note: Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.subCol; font.pixelSize: 12 }
+    Dialog {
+        id: reportDlg
+        property var rep: ({}); property var share: ({}); property string err: ""; property bool busy: false
+        title: "Support report"; modal: true; padding: 16; anchors.centerIn: parent; width: Math.min(win.width - 60, 720)
+        closePolicy: Popup.CloseOnEscape
+        function post(a, x, cb) { busy = true; err = ""; win.call("POST", "/api/action", Object.assign({ action: a }, x), function(r) { busy = false; if (r && r.ok) cb(r); else err = (r && (r.error || r.out)) || "No answer from the backend." }) }
+        onAboutToShow: if (!busy) { rep = {}; share = {}; post("report", {}, function(r) { reportDlg.rep = r }) }
+        ColumnLayout { width: parent.width; spacing: 12
+            RowLayout { visible: reportDlg.busy && !reportDlg.rep.code; spacing: 12
+                BusyIndicator { running: parent.visible; Layout.preferredWidth: 32; Layout.preferredHeight: 32 }
+                Label { text: "Collecting the report. This can take up to a minute." } }
+            Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; visible: reportDlg.err !== ""; color: "#e05555"; text: reportDlg.err }
+            RowLayout { Layout.fillWidth: true; visible: !!reportDlg.rep.code; spacing: 12
+                ColumnLayout { Layout.fillWidth: true; spacing: 2
+                    Label { text: "Saved to your desktop"; font.bold: true }
+                    Label { Layout.fillWidth: true; elide: Text.ElideMiddle; color: win.subCol; text: reportDlg.rep.file || "" } }
+                Button { text: "Show the file"; onClicked: win.act("report-show", { code: reportDlg.rep.code }) } }
+            RowLayout { Layout.fillWidth: true; visible: !!reportDlg.rep.code; spacing: 16
+                Card { Layout.preferredWidth: 1; Layout.fillHeight: true
+                    Head { text: "Report it on GitHub" }
+                    Note { text: "Opens a new issue with the summary filled in. Add the saved file to it."; Layout.preferredHeight: 34 }
+                    QrBox { text: reportDlg.rep.url || "" }
+                    Note { text: "Scan with your phone, or open it here:"; horizontalAlignment: Text.AlignHCenter }
+                    Button { Layout.fillWidth: true; highlighted: true; text: "Open the GitHub issue"; onClicked: Qt.openUrlExternally(reportDlg.rep.url) } }
+                Card { Layout.preferredWidth: 1; Layout.fillHeight: true
+                    Head { Layout.fillWidth: true; elide: Text.ElideRight; text: "Send it to your phone" }
+                    Note { text: "The full report, for example for Discord. Use the same Wi-Fi."; Layout.preferredHeight: 34 }
+                    QrBox { text: reportDlg.share.url || ""
+                        Label { anchors.centerIn: parent; visible: !parent.ready; text: "No link yet"; color: win.subCol } }
+                    Note { horizontalAlignment: Text.AlignHCenter; text: reportDlg.share.url ? "Scan to download. The link works for " + reportDlg.share.minutes + " minutes." : "The link is made only when you ask for it." }
+                    Button { Layout.fillWidth: true; enabled: !reportDlg.busy; text: reportDlg.share.url ? "Copy the link" : "Make a download link"
+                             onClicked: { if (reportDlg.share.url) { clip.text = reportDlg.share.url; clip.selectAll(); clip.copy() } else reportDlg.post("report-share", { code: reportDlg.rep.code }, function(r) { reportDlg.share = r }) } } } }
+            TextEdit { id: clip; visible: false }
+            RowLayout { Layout.fillWidth: true
+                Note { text: "No serial numbers, Wi-Fi names, IP addresses or user names are in the report." }
+                Button { text: "Close"; onClicked: reportDlg.close() } }
+        }
+    }
+
     // XG Mobile custom fan curve: 8 points, checked by egpu-xgm (temperatures rising, duty not falling, the last >= 60 %)
     Dialog {
         id: curveDlg
@@ -440,7 +488,7 @@ ApplicationWindow {
                         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 3; visible: tb.checked; color: modelData.i === 1 ? win.brandCol : palette.highlight } } } }
             Item { Layout.fillWidth: true }
             Button { text: win.updLabel; onClicked: updateDlg.open() }
-            Button { text: "Save support report"; onClicked: win.act("report") }
+            Button { text: "Support report"; onClicked: reportDlg.open() }
         }
     }
 
@@ -459,6 +507,7 @@ ApplicationWindow {
                 Badge { text: win.s.tunnel ? "Tunnel up" : "No tunnel"; lit: !!win.s.tunnel; visible: !win.nvb }
                 Badge { text: win.s.driver_loaded ? "Driver loaded" : "Driver unloaded"; lit: !!win.s.driver_loaded }
                 Badge { text: win.s.game_mode ? "Game Mode" : "Desktop"; lit: true }
+                Button { text: "Support report"; flat: true; onClicked: reportDlg.open() }
                 Button { text: "New look"; flat: true; onClicked: win.act("set-look", { value: "new" }) }
             }
             // NVIDIA settings (experimental) get their own tab, shown with an NVIDIA eGPU only
@@ -717,7 +766,7 @@ ApplicationWindow {
                         RowLayout { spacing: 8
                             Button { text: "New look"; highlighted: true; enabled: false }
                             Button { text: "Classic look"; onClicked: { win.act("set-look", { value: "classic" }); win.page = 0 } }
-                            Button { text: "Save support report"; onClicked: win.act("report") } } }
+                            Button { text: "Support report"; onClicked: reportDlg.open() } } }
                 }
                 Card {
                         Head { text: "Only in the Game Mode plugin for now" }

@@ -20,7 +20,7 @@ import urllib.request
 
 try:
     import decky  # type: ignore
-except ImportError:   # run by egpu-report (Desktop Mode icon, terminal): the same report code without Decky
+except ImportError:   # run by egpu-report and the desktop app: the same report code without Decky
     import logging, types
     decky = types.SimpleNamespace(DECKY_USER=os.environ.get("EGPU_REPORT_USER", ""), DECKY_USER_HOME="", DECKY_PLUGIN_DIR="",
                                   logger=logging.getLogger("egpu-buddy"))
@@ -2452,6 +2452,18 @@ def _save_report():
     return code, path, text
 
 
+def _issue_url(code, text):
+    """A new GitHub issue with the report's summary filled in (the plugin and the desktop app)."""
+    # the issue link travels in a QR code, which holds ~3000 characters: the summary without the log, cut to fit
+    from urllib.parse import quote
+    summary = text.split("\n## Game Mode gamescope")[0].replace("EGPU Buddy support report\n\n", "")
+    tail = f"\nFull report: please attach egpu-buddy-report-{code}.txt from the Desktop folder.\n\n**What went wrong:**\n"
+    while summary and len(quote(summary + tail)) > 650:
+        summary = summary.rpartition("\n")[0]
+    summary = re.sub(r"(\n+## [^\n]*)+\s*$", "", summary)   # no heading left without its lines
+    return f"https://github.com/{REPO}/issues/new?title={quote(f'Support report {code}')}&body={quote(summary + tail)}"
+
+
 def _gamescope_carrying():
     """SteamOS NVIDIA install: egpu-gamescope-repair is carrying EGPU Buddy's Game Mode fixes over to a new SteamOS gamescope
     (after an update or a channel switch). Only that guard writes the file, so nothing shows anywhere else."""
@@ -3005,15 +3017,7 @@ class Plugin:
 
     async def make_report(self):
         code, path, text = _save_report()
-        # the issue link travels in a QR code, which holds ~3000 characters: the summary without the log, cut to fit
-        from urllib.parse import quote
-        summary = text.split("\n## Game Mode gamescope")[0].replace("EGPU Buddy support report\n\n", "")
-        tail = f"\nFull report: please attach egpu-buddy-report-{code}.txt from the Desktop folder.\n\n**What went wrong:**\n"
-        while len(quote(summary + tail)) > 650:
-            summary = summary.rsplit("\n", 1)[0]
-        summary = re.sub(r"(\n+## [^\n]*)+\s*$", "", summary)   # no heading left without its lines
-        url = f"https://github.com/{REPO}/issues/new?title={quote(f'Support report {code}')}&body={quote(summary + tail)}"
-        return {"code": code, "file": f"Desktop/egpu-buddy-report-{code}.txt", "url": url}
+        return {"code": code, "file": f"Desktop/egpu-buddy-report-{code}.txt", "url": _issue_url(code, text)}
 
     async def get_tv_control(self):
         try:

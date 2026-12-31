@@ -343,9 +343,39 @@ def run_bg(name, cmd, timeout=300):
     threading.Thread(target=work, daemon=True).start()
 
 
+_REPORT = {"path": ""}   # the last saved report: the only file the actions below show or share
+def plugin_code():
+    """The plugin's main.py (its issue link and phone link), from the same two places as egpu-report."""
+    import importlib.util, pwd
+    if "mod" not in _REPORT:
+        home = os.path.expanduser("~"); os.environ.setdefault("EGPU_REPORT_USER", pwd.getpwuid(UID).pw_name)
+        for f in (f"{home}/homebrew/plugins/EGPU-Buddy/main.py", f"{home}/.local/share/steamos-egpu-buddy/decky-plugin/egpu-buddy/main.py"):
+            try:
+                sp = importlib.util.spec_from_file_location("egpu_buddy_plugin", f); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+                m._issue_url, m._share_file; _REPORT["mod"] = m; break
+            except Exception as e: print(f"{f}: {e}", flush=True)
+    return _REPORT.get("mod")
+def report(a):
+    if a == "report":   # one file with everything, in the Desktop folder; then the window offers GitHub, the phone and the file
+        rc, o, e = sh(["sudo", "-n", "/usr/local/sbin/egpu-report"], 250); path = (o.splitlines() or [""])[-1].strip()
+        if rc or not os.path.isfile(path): return {"ok": False, "error": "The report could not be saved. " + (e or o)}
+        _REPORT["path"] = path; name = os.path.basename(path); code = re.sub(r"^egpu-buddy-report-|\.txt$", "", name); m = plugin_code()
+        url = m._issue_url(code, read(path)) if m else f"https://github.com/denver8989/EGPU-Buddy/issues/new?title=Support%20report%20{code}"
+        return {"ok": True, "code": code, "file": name, "url": url, "out": "Support report saved: " + path}
+    path = _REPORT["path"]
+    if not os.path.isfile(path): return {"ok": False, "error": "Save the report first."}
+    if a == "report-show":   # the file manager with the file selected, else the folder
+        rc = sh(["busctl", "--user", "call", "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
+                 "ShowItems", "ass", "1", "file://" + path, ""], 10)[0]
+        if rc: rc = sh(["xdg-open", os.path.dirname(path)], 10)[0]
+        return {"ok": rc == 0, "out": "Report: " + path}
+    m = plugin_code()   # report-share: a random link to this one file on the local network, for 10 minutes
+    if not m: return {"ok": False, "error": "The phone link is not available: update EGPU Buddy."}
+    r = m._share_file(path); return {**r, "out": r.get("message", "")}
 def action(p):
     a = (p or {}).get("action")
     if a == "show": SHOW[0] += 1; return {"ok": True}
+    if a in ("report", "report-show", "report-share"): return report(a)
     s = status()
     if s.get("track") and a in ("safe-detach", "attach", "set-screen", "set-screen-mode", "xgm-intro-seen"):   # NV GPU Buddy: eGPU-only actions
         return {"ok": False, "error": "not available in NV GPU Buddy mode"}
@@ -441,8 +471,6 @@ def action(p):
         _NOTES["t"] = 0; _NOTES["try"] = time.time(); release_notes(); st = update_state(s.get("installed", ""))
         newer = st["latest"] and s.get("installed") and vt(st["latest"]) > vt(s["installed"])
         return {"ok": True, "out": ("Update available: " + st["latest"]) if newer else ("Up to date (" + (s.get("installed") or "?") + ")"), "silent": True}
-    if a == "report":   # Save support report (the same file as the "Save EGPU Buddy report" icon)
-        rc, o, e = sh(["sudo", "-n", "/usr/local/sbin/egpu-report"], 90); return {"ok": rc == 0, "out": ("Support report saved: " + o.strip()) if rc == 0 else (o or e)}
     if a == "xgm-intro-seen":   # the XG Mobile intro animation was shown in this app (it plays once here, once in the plugin)
         rc, o, e = sh(["sudo", "-n", PRIV, "xgm-intro-seen", "desktop"], 10); return {"ok": rc == 0, "silent": True}
     if a == "set-screen":   # NVIDIA install: the screen for the desktop and Game Mode (the plugin's "Show Game Mode on ...")
