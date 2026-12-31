@@ -27,6 +27,15 @@ need=0
 [ -x $BUDDY_PREFIX/sbin/nv-egpu-buddy-privileged ] && [ -x $BUDDY_PREFIX/sbin/egpu-hotplug-mount.sh ] || need=1
 [ "$(cat /etc/nv-egpu-buddy/version 2>/dev/null)" = "$VER" ] || need=1
 [ "${SELFHEAL_FORCE:-0}" = 1 ] && need=1
+# SteamOS can replace /etc while the same version of Buddy survives on /opt.
+if [ -n "$ro" ] && [ "$need" = 0 ]; then
+  if [ -d /etc/atomic-update.conf.d ] && [ ! -s /etc/atomic-update.conf.d/egpu-buddy.conf ]; then need=1; fi
+  while IFS= read -r -d '' f; do
+    case "$f" in */egpu-conditional-session.service|*/README) continue;; esac
+    dest=${f#"$HERE/system"}
+    [ -f "$dest" ] || { log "missing $dest"; need=1; break; }
+  done < <(find "$HERE/system/etc" -type f -print0)
+fi
 if [ $need = 1 ]; then
   # This is also how a STAGED update lands: the plugin unpacks a newer payload here when the eGPU
   # was in use and the driver extension could not be replaced.
@@ -126,7 +135,7 @@ if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; then
   $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1 || $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --pending >/dev/null 2>&1 \
     || { systemd-run --no-block --collect --quiet --unit=egpu-buddy-kargs-boot $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --apply >/dev/null 2>&1 \
          && log "kernel parameters missing: being written in the background; reboot needed"; }
-elif ! /usr/local/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1; then
+elif ! "$BUDDY_PREFIX/sbin/egpu-kernel-cmdline" --check >/dev/null 2>&1; then
   _ko=$($BUDDY_PREFIX/sbin/egpu-kernel-cmdline --apply 2>&1) && log "kernel parameters re-applied; reboot needed" || log "kernel parameters missing and could not be activated"
   printf '%s\n' "$_ko" | tail -6 | while read -r l; do log "kernel parameters: $l"; done
 fi

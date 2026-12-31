@@ -667,6 +667,11 @@ if [ "$MODE" = install ] && [ -d /etc/atomic-update.conf.d ]; then
 /etc/sudoers.d/zz-steamos-egpu-buddy
 /etc/nv-egpu-buddy/**
 /etc/systemd/system/egpu-buddy-gamescope-repair.path
+/etc/systemd/system/egpu-buddy-gamescope-repair.timer
+/etc/systemd/system/egpu-dm-watch.path
+/etc/systemd/system/egpu-usrlocal-keep.path
+/etc/pacman.d/hooks/00-egpu-buddy-pre-upgrade.hook
+/etc/pacman.d/hooks/zz-egpu-buddy-post-upgrade.hook
 /etc/systemd/system/egpu-driver-prebuild.timer
 /etc/systemd/system/egpu-driver-prebuild.service
 /etc/pacman.d/gnupg/**

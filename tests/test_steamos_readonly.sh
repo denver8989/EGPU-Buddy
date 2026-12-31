@@ -104,6 +104,40 @@ grep -qx "$ver" /etc/nv-egpu-buddy/version
 grep -qx egpu-stale "$helper".bak-egpu-buddy-*
 test -z "$(find /usr/local -name '*.bak-egpu-buddy-*' -print -quit)"
 bash install.sh --check --amd </dev/null | grep -Fx '0 file(s) differ or are missing'
+keep=/etc/atomic-update.conf.d/egpu-buddy.conf
+watch=/etc/systemd/system/egpu-dm-watch.path
+# Simulate the SteamOS keep rules for the files in Buddy's payload.
+python3 - "$keep" <<'PYTHON'
+import re, sys
+from pathlib import Path
+rules = Path(sys.argv[1]).read_text().splitlines()
+rules += ["/etc/systemd/system/*.service", "/etc/systemd/system/*.service.d/**"]
+for source in Path("system/etc").rglob("*"):
+    if not source.is_file():
+        continue
+    dest = Path("/") / source.relative_to("system")
+    if not any(re.fullmatch(re.escape(rule).replace(r"\*\*", ".*").replace(r"\*", "[^/]*"), str(dest)) for rule in rules):
+        print("Lost after simulated update:", dest)
+        dest.unlink()
+PYTHON
+kc=$prefix/sbin/egpu-kernel-cmdline
+cp "$kc" /tmp/kernel-helper
+printf '#!/bin/bash\necho "$1" >>/tmp/kernel-calls\n' >"$kc"
+bash "$payload/selfheal.sh" >/tmp/after-update.log
+cat /tmp/kernel-calls
+test -f "$watch" || { echo "Selfheal missed the login watcher"; exit 1; }
+grep -qx -- --check /tmp/kernel-calls
+if grep -qx -- --apply /tmp/kernel-calls || grep -q 'repair done' /tmp/after-update.log; then exit 1; fi
+cp /tmp/kernel-helper "$kc"
+bash install.sh --check --amd </dev/null | grep -Fx '0 file(s) differ or are missing'
+for missing in "$watch" "$keep"; do
+  rm "$missing"
+  bash "$payload/selfheal.sh" > /tmp/repair.log
+  grep -Fx 'repair done' /tmp/repair.log
+  test -f "$watch"
+  grep -Fxq "$watch" "$keep"
+done
+bash install.sh --check --amd </dev/null | grep -Fx '0 file(s) differ or are missing'
 rm "$helper" "$prefix/sbin/egpu-hotplug-mount.sh"
 bash "$payload/selfheal.sh"
 test -x "$helper"

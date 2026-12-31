@@ -8,6 +8,8 @@ An older updater can unlock the root partition before it starts a newer installe
 
 Before copying files, the SteamOS installer checks the mapped destinations for redirected paths and writable parent directories. Backups stay beside the installed files under `/opt/egpu-buddy`, `/etc` or the user home. The installer leaves older copies under `/usr/local` alone.
 
+The SteamOS keep list includes Buddy’s systemd paths, timers and pacman hooks. Boot repair checks for missing core files under `/etc` even if the version and helpers under `/opt` survived an image update. The optional boot policy and sample hook documentation do not trigger a reinstall.
+
 ## Optional cleanup
 
 Decky shows a one-time notice in Game Mode after migration. In Setup & updates, Keep files leaves the old copies in place and keeps removal available. Only confirming Remove old files temporarily disables read-only protection. The cleanup service checks the reviewed selection again and restores protection on exit. Unknown versions and modified backups stay in place.
@@ -16,6 +18,6 @@ The manifest lists SHA-256 hashes of installed files from 0.7.328 through 0.7.33
 
 ## Verification
 
-Run `bash tests/test_steamos_readonly.sh` on an Arch-based host with Bubblewrap and unprivileged user namespaces. The test isolates the network, devices and writable files. It checks clean and legacy layouts, local archive updates, boot repair, uninstall, Decky paths and the NVIDIA core without a driver build. There is no bootloader in the fixture. Boot parameter warnings are expected.
+Run `bash tests/test_steamos_readonly.sh` on an Arch-based host with Bubblewrap and unprivileged user namespaces. The test isolates the network, devices and writable files. It checks clean and legacy layouts, local archive updates, simulated SteamOS keep rules, boot repair, uninstall, Decky paths and the NVIDIA core without a driver build. There is no bootloader in the fixture. Boot parameter warnings are expected.
 
 On hardware, compare `steamos-readonly status`, boot settings and the selected display before and after each operation. Check a cold boot with a dock, hotplug, Game Mode, resume and Safe Detach. Test the NVIDIA extension separately with the driver loaded and unloaded.
