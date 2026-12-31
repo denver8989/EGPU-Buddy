@@ -1181,7 +1181,7 @@ function Content() {
         </>
       )}
       {tab === "setup" && !nvb && legacy && (
-        <PanelSection title="Old SteamOS files">
+        <PanelSection title="Legacy EGPU Buddy files on SteamOS">
           <PanelSectionRow><div style={{ fontSize: "13px" }}>
             {legacy.count > 0 && <div>{legacy.count} verified files in /usr/local. Buddy now uses /opt/egpu-buddy. {legacy.kept ? "Kept by request." : "You can leave these until the next SteamOS image update."}</div>}
             {legacy.skipped > 0 && <div>{legacy.skipped} unverified files will be left untouched.</div>}
