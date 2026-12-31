@@ -14,7 +14,7 @@ The SteamOS keep list includes Buddy’s systemd paths, timers and pacman hooks.
 
 Decky shows a one-time notice in Game Mode after migration. In Setup & updates, Keep files leaves the old copies in place and keeps removal available. Only confirming Remove old files temporarily disables read-only protection. The cleanup service checks the reviewed selection again and restores protection on exit. Unknown versions and modified backups stay in place.
 
-The manifest lists SHA-256 hashes of installed files from 0.7.328 through 0.7.331, including the SteamOS session tracker substitution. Run `python3 tests/test_legacy_cleanup.py` to test selection and error handling with simulated protection.
+The manifest lists SHA-256 hashes of installed files from 0.7.328 through 0.7.332, including the SteamOS session tracker substitution. Run `python3 tests/test_legacy_cleanup.py` to test selection and error handling with simulated protection.
 
 ## Verification
 

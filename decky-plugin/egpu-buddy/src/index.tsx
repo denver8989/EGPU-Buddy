@@ -1098,7 +1098,7 @@ function Content() {
                   <PanelSectionRow><div style={{ width: "240px", margin: "0 auto", background: "#fff", borderRadius: "4px" }} dangerouslySetInnerHTML={{ __html: qrSvg(share.url) }} /></PanelSectionRow>
                 </>)}
               </>)}
-              <PanelSectionRow><div style={{ fontSize: "11px", opacity: 0.75 }}>{nvb ? "One file with everything NV GPU Buddy logs (versions, GPU, screens, Game Mode, NVIDIA settings and the system log), saved in the Desktop folder. Also in Desktop Mode: the \"Save NV GPU Buddy report\" icon." : "One file with everything EGPU Buddy logs (versions, GPU and link, screens, Game Mode, attach, Safe Detach, driver trial and the system log), saved in the Desktop folder. Also in Desktop Mode: the \"Save EGPU Buddy report\" icon."} No serial numbers, Wi-Fi names, IP addresses or user names.</div></PanelSectionRow>
+              <PanelSectionRow><div style={{ fontSize: "11px", opacity: 0.75 }}>{nvb ? "One file with everything NV GPU Buddy logs (versions, GPU, screens, Game Mode, NVIDIA settings and the system log), saved in the Desktop folder. Also in Desktop Mode: \"Support report\" in the NV GPU Buddy app." : "One file with everything EGPU Buddy logs (versions, GPU and link, screens, Game Mode, attach, Safe Detach, driver trial and the system log), saved in the Desktop folder. Also in Desktop Mode: \"Support report\" in the EGPU Buddy app."} No serial numbers, Wi-Fi names, IP addresses or user names.</div></PanelSectionRow>
             </PanelSection>
           )}
           {s.present && xg && s.driver_loaded && (

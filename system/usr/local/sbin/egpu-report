@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # egpu-report — save the EGPU Buddy support report (ONE file with everything) in the Desktop folder and print its path.
 # The same code as the plugin's "Save support report to Desktop" button: the plugin's own main.py, run outside Decky, so
-# it also works in Desktop Mode (the "Save EGPU Buddy report" icon runs egpu-buddy --report) and when Decky does not load.
+# it also works in Desktop Mode (the desktop app's "Support report" window and the app menu's "Save EGPU Buddy report") and when Decky does not load.
 # Never silently: a main.py that saves nothing (empty or damaged file; report 2026-11-12 "report saved:" with no path)
 # falls through to the next copy, and at the end to a basic report written here (journal, versions, disk, the files).
 set -u

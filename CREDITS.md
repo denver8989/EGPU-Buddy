@@ -182,7 +182,7 @@ say where it came from.
   screen's best resolution and refresh rate were read from the Steam client's own interface code; their field
   numbers are not documented by Valve.
 - **Kazuhiko Arase** — [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT), which draws the
-  support report's QR code.
+  support report's QR codes in the plugin and the desktop app.
 - **NVIDIA** — nvidia-open, and the engineers who acknowledged the scan-out bug and escalated it.
 
 If your work is used here and is not credited, open an issue and it will be fixed.

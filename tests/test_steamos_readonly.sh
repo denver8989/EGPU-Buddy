@@ -34,6 +34,8 @@ trap 'if [ -s /tmp/ro-calls ]; then cat /tmp/ro-calls; exit 1; fi' EXIT
 install_buddy(){
   bash install.sh "$1" </dev/null >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
   test -x "$helper"
+  cmp desktop-app/qrcode.js "$HOME/.local/share/egpu-buddy/qrcode.js"
+  (cd system/usr/local && sha256sum sbin/egpu-report | grep -Fxq -f - share/egpu-buddy/legacy-steamos.sha256)
   if [ "$layout" = clean ]; then test ! -e /usr/local/sbin; fi
   if grep -rIEn '/usr/local/sbin/(egpu-|nv-egpu-)' "$prefix" /etc/systemd /etc/udev "$HOME/.local/bin"; then exit 1; fi
   for file in "$prefix"/sbin/* "$HOME"/.local/bin/*; do
