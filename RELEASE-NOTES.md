@@ -1,8 +1,10 @@
-Unreleased — Game Mode on AMD and Intel handhelds with one AMD or Intel eGPU
+0.7.331 — Game Mode turns off the screen you are not using on AMD and Intel eGPUs.
 
-- Buddy switches off the built-in panel when Game Mode uses the eGPU monitor and checks it after wake. Selecting the panel can put a single DisplayPort monitor to sleep. On amdgpu docks, Buddy can also clear leftover HDR processing before returning to SDR.
-- Switching to a text console pauses automatic screen blanking until the graphical session returns.
-- Tested screen switching and console return on SteamOS with a Legion Go S and RX 9060 XT. Earlier screen switching was tested on Bazzite with the same hardware. Intel drivers (i915 and xe), CachyOS and the HDR reset were tested in simulations only.
+- New: the handheld screen switches off when Game Mode is on the eGPU monitor, and stays off after waking. When Game Mode is on the handheld screen, a single DisplayPort monitor goes to sleep. (AMD and Intel eGPUs on AMD and Intel handhelds, every system; NVIDIA unchanged.)
+- Improved: leftover HDR colours are cleared when the monitor goes back to SDR. (AMD eGPUs.)
+- Tested on SteamOS with a Legion Go S and RX 9060 XT; an earlier version was tested on Bazzite with the same hardware. Intel eGPUs, CachyOS and the HDR part were tested in simulation only.
+- Known: Game Mode can hang for about 10 seconds or crash while closing, for example when switching screens. This is a Gamescope bug that Valve fixed in version 3.17.1; older system versions still have it.
+- Contributor: thank you to [Labaman](https://github.com/Labaman), who built and tested this ([PR #20](https://github.com/denver8989/EGPU-Buddy/pull/20)).
 
 0.7.330 — Desktop Safe Detach works again on KDE Plasma 6.8.
 

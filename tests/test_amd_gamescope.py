@@ -142,3 +142,7 @@ wait_for_egpu_native_ready(){ echo wait; return 1; }
         node.touch()
         detect.write_text("#!/bin/bash\nexit 1\n")
         self.assertEqual(run(), wait)
+
+
+if __name__ == "__main__":
+    unittest.main()

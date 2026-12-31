@@ -4,6 +4,10 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-31: 0.7.331 = PR #20 merged (owner: "ok"); replaces the "#20 waiting" entry below (#21 went out in 0.7.330)
+- Labaman: the 10 s session-close hang also happens without #20; the double free was only seen with it. Both match a gamescope bug (wlsession_close_kms without the wlserver lock, two threads on libseat's sd_bus), fixed upstream in a0e8076aca (3.17.1+). SteamOS had 3.16.30.2. The helper is a separate process; a timing effect is not ruled out.
+- Not on hardware: Intel, CachyOS, the HDR reset, the final revision on Bazzite.
+
 ## 2026-12-31 — EGPU-DESKDETACH: desktop Safe Detach on KWin 6.8 | 0.7.330 (owner cannot test: "you will have to release without a test") | waiting for a first real detach report
 - Owner's LG2 froze at 10:27 (CachyOS, KWin 6.8.4). KWin restart raced the relogin: 11 aborts with NVIDIA EGL settings while those files were hidden; teardown then aborted (holder unproven, log was in /run); recovery KWin started nested ("WAYLAND_DISPLAY is set") = all screens dark. startplasma restoring its old environment at exit is the likely writer of both leftovers, not proven.
 - Fix: KWin >= 6.8 uses egpu-desktop-detach (session stopped, GPU removed, session started) on any login manager; older KWin keeps the handoff. Drop-in plasma-kwin_wayland.service.d/05 clears the display names for every install. No attach while that job runs (all systems). Teardown log kept in /var/log/egpu-gamemode.log on failure. "steam -shutdown" only when Steam runs. republish-display reads KWin's real socket.
