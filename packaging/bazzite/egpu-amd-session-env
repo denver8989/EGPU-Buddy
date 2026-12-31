@@ -79,11 +79,29 @@ _egpu_bz_generic() {
       vendor=$(<"$panel_card/device/vendor")
       device=$(<"$panel_card/device/device")
       VULKAN_ADAPTER=${vendor#0x}:${device#0x}
+      local dp_helper=/usr/local/sbin/egpu-crtc-off.py
+      if [[ $VULKAN_ADAPTER =~ ^(1002|8086):[[:xdigit:]]{4}$ && $pick == "$panel" && ${INVOCATION_ID:-} =~ ^[a-f0-9]{32}$ ]] &&
+         [[ -x /usr/bin/systemd-run ]] &&
+         grep -qs -- '--amd-external' "$dp_helper"; then
+        # Gamescope's KillMode=mixed can kill children before they restore DP.
+        # Keep the watcher independent and pass the original journal identity.
+        /usr/bin/timeout 3 /usr/bin/systemd-run --user --no-block --collect --quiet \
+          --unit="egpu-amd-dp-$INVOCATION_ID" \
+          --setenv="EGPU_GAMESCOPE_INVOCATION=$INVOCATION_ID" \
+          /usr/bin/python3 -I -u "$dp_helper" --amd-external </dev/null &
+      fi
     fi
     return 0
   fi
   VULKAN_ADAPTER=$adapter
   OUTPUT_CONNECTOR="$out,$panel"
+  # The helper verifies the driver, topology and actual Gamescope route.
+  local helper=/usr/local/sbin/egpu-crtc-off.py
+  if [[ $docks == 1 && $adapter =~ ^(1002|8086):[[:xdigit:]]{4}$ && ${INVOCATION_ID:-} =~ ^[a-f0-9]{32}$ ]] &&
+     grep -qsxE '0x(1002|8086)' "$panel_card/device/vendor" &&
+     grep -qs -- '--amd-session' "$helper"; then
+    /usr/bin/python3 -I -u "$helper" --amd-session </dev/null &
+  fi
   # RX 9070 / 9070 XT: Proton's own buffer placement, set but empty as on SteamOS / CachyOS; a value the user set is kept
   if [[ $adapter == 1002:7550 ]]; then
     VKD3D_CONFIG=${VKD3D_CONFIG-}

@@ -1,3 +1,9 @@
+Unreleased — Game Mode on AMD and Intel handhelds with one AMD or Intel eGPU
+
+- Buddy switches off the built-in panel when Game Mode uses the eGPU monitor and checks it after wake. Selecting the panel can put a single DisplayPort monitor to sleep. On amdgpu docks, Buddy can also clear leftover HDR processing before returning to SDR.
+- Switching to a text console pauses automatic screen blanking until the graphical session returns.
+- Tested screen switching and console return on SteamOS with a Legion Go S and RX 9060 XT. Earlier screen switching was tested on Bazzite with the same hardware. Intel drivers (i915 and xe), CachyOS and the HDR reset were tested in simulations only.
+
 0.7.330 — Desktop Safe Detach works again on KDE Plasma 6.8.
 
 - Fixed: Safe Detach on the desktop could freeze with every screen dark. The desktop now closes, the eGPU is removed, and the desktop starts again on the handheld screen. **Save your work first: open programs are closed.** (NVIDIA eGPUs, every system with KDE Plasma 6.8 or newer.)

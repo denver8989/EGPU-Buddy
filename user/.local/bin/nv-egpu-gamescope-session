@@ -631,6 +631,15 @@ generic_egpu_ready() {
   [ -n "$gen_outputs" ]
 }
 
+drm_dock_ready() {
+  local gen_bdf gen_vendor gen_card gen_outputs
+  [ -z "$EGPU_PCI" ] &&
+    generic_egpu_ready && [[ $gen_vendor == amd || $gen_vendor == intel ]] &&
+    [[ $gen_outputs =~ (^|[[:space:]])(DP|HDMI-A)-[0-9]+[[:space:]] ]] &&
+    [ -r "/dev/dri/$gen_card" ] && [ -w "/dev/dri/$gen_card" ] &&
+    timeout 2 /usr/bin/python3 -I /usr/local/sbin/egpu-crtc-off.py --amd-pair dock "$gen_card"
+}
+
 egpu_card=
 igpu_card=
 outputs=
@@ -672,6 +681,9 @@ pgrep -U 1000 -x kwin_wayland >/dev/null 2>&1 ||
 # can never become "ready" then, and the result is ignored below anyway. Waiting cost ~30 s of dark screen per detach.
 if [ -e "${XDG_RUNTIME_DIR:-/run/user/1000}/egpu-detach-mode" ] || [ -e /run/nvegpu/gm-detach-pending ]; then
   log "Safe Detach in progress: handheld routing without waiting for the eGPU"; refresh_egpu_state
+elif drm_dock_ready; then
+  log "DRM: dock output ready, skipping NVIDIA wait"
+  refresh_egpu_state
 else
   wait_for_egpu_native_ready || refresh_egpu_state
 fi
@@ -680,6 +692,7 @@ fi
 
 # NV-EGPU-Buddy safe detach (Game Mode): while the marker exists the relaunched session must NOT take the eGPU
 # even though it is still on the bus (the detach helper removes it once this session is up on the panel).
+drm_watch_card=""
 detach_mode=0; { [ -e "${XDG_RUNTIME_DIR:-/run/user/1000}/egpu-detach-mode" ] || [ -e /run/nvegpu/gm-detach-pending ]; } && detach_mode=1
 rm -f "${XDG_RUNTIME_DIR:-/run/user/1000}/nv-egpu-buddy/xgpu-active"
 # (|| true: under set -e a failed lookup in the last command of this list would end the session script)
@@ -881,6 +894,7 @@ elif [ "$detach_mode" = 0 ] && generic_egpu_ready; then
     # (Without the "!" this variable outranks DRI_PRIME's own "!" and made the built-in GPU visible again.)
     export MESA_VK_DEVICE_SELECT="$NV_EGPU_GAMESCOPE_GENERIC_VK!"
   fi
+  if [[ $gen_vendor == amd || $gen_vendor == intel ]]; then drm_watch_card=$gen_card; fi
   # CPU-written GPU buffers in system RAM, not in the eGPU's VRAM. With the full 16 GB BAR, DXVK / vkd3d-proton put the
   # buffers a game rewrites every frame straight into VRAM; across USB4 every CPU access to them crosses the cable and the
   # game's render thread stalls on it: RX 6800 XT in CALX at 20 % busy, UnityGfxDeviceWorker maxing a CPU core, 24-37 fps.
@@ -1148,4 +1162,21 @@ if [ -e /run/nvegpu/diag ]; then export PROTON_LOG=1 VK_LOADER_DEBUG=error,warn 
   log "panel still disabled 12s after gamescope start -> vt-bounce (paused libseat seat)"
   sudo -n /usr/local/sbin/nv-egpu-buddy-privileged vt-bounce >/dev/null 2>&1 || true
 ) &
+
+if [ -n "$drm_watch_card" ] &&
+   [[ $NV_EGPU_GAMESCOPE_GENERIC_VK =~ ^(1002|8086):[[:xdigit:]]{4}$ && ${INVOCATION_ID:-} =~ ^[a-f0-9]{32}$ ]] &&
+   [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" = amd ] &&
+   [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
+   timeout 2 /usr/bin/python3 -I /usr/local/sbin/egpu-crtc-off.py --amd-pair dock "$drm_watch_card"; then
+  if [ "${NV_EGPU_GAMESCOPE_HANDHELD_GPU:-0}" = 1 ]; then
+    if [ "${OUTPUT_CONNECTOR%%,*}" = "$PANEL" ] && [ -x /usr/bin/systemd-run ]; then
+      /usr/bin/timeout 3 /usr/bin/systemd-run --user --no-block --collect --quiet \
+        --unit="egpu-amd-dp-$INVOCATION_ID" \
+        --setenv="EGPU_GAMESCOPE_INVOCATION=$INVOCATION_ID" \
+        /usr/bin/python3 -I -u /usr/local/sbin/egpu-crtc-off.py --amd-external </dev/null &
+    fi
+  elif [[ ${OUTPUT_CONNECTOR%%,*} =~ ^(DP|HDMI-A)-[0-9]+$ ]]; then
+    /usr/bin/python3 -I -u /usr/local/sbin/egpu-crtc-off.py --amd-session </dev/null &
+  fi
+fi
 exec "$stock_session"

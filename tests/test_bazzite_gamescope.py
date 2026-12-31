@@ -67,6 +67,64 @@ bash -c 'echo "${VULKAN_ADAPTER:-}|${OUTPUT_CONNECTOR:-}"'
         self.write("sys/class/drm/card12/device/vendor", "0x1002")
         self.write("sys/class/drm/card12/device/device", "0x15bf")
 
+    def test_amd_panel_helper_follows_upstream_external_route(self):
+        self.legion()
+        self.dock()
+        helper = self.root / "stub.py"
+        self.script = self.script.replace("/usr/local/sbin/egpu-crtc-off.py", str(helper))
+        self.write("stub.py", 'import sys\nassert sys.argv[1:] == ["--amd-session"]\nprint("hold")')
+        def run():
+            return self.shell(self.script + '\nwait\necho "$VULKAN_ADAPTER|$OUTPUT_CONNECTOR"',
+                              INVOCATION_ID="a"*32)
+        self.assertEqual(run(), "hold\n1002:7590|DP-8,eDP-2")
+        self.write("var/lib/nvegpu/game-screen", "DP-99")
+        self.assertEqual(run(), "hold\n1002:7590|DP-8,eDP-2")
+        (self.root / "sys/class/dmi/id/product_name").unlink()
+        self.handheld(device="0x150e")
+        self.dock(device="0x73bf")
+        self.assertEqual(run(), "hold\n1002:73bf|DP-8,eDP-2")
+        self.dock(vendor="0x8086", device="0xe20b")
+        self.assertEqual(run(), "hold\n8086:e20b|DP-8,eDP-2")
+        self.handheld(vendor="0x8086", device="0x64a0")
+        self.dock()
+        self.assertEqual(run(), "hold\n1002:7590|DP-8,eDP-2")
+        self.handheld()
+        self.write("stub.py", "# previous helper")
+        self.assertEqual(run(), "1002:7590|DP-8,eDP-2")
+        self.write("sys/class/drm/card7-DP-8/status", "disconnected")
+        self.assertEqual(run(), "1002:15bf|*,eDP-2")
+
+    def test_external_helper_requires_explicit_panel_and_current_helper(self):
+        self.legion()
+        self.dock()
+        helper = self.root / "stub.py"
+        self.script = self.script.replace("/usr/local/sbin/egpu-crtc-off.py", str(helper))
+        runner = self.root / "systemd-run"
+        self.script = self.script.replace("/usr/bin/systemd-run", str(runner))
+        self.write("systemd-run", '#!/bin/sh\necho "$@"')
+        runner.chmod(0o755)
+        self.write("stub.py", "# --amd-external")
+        def run(invocation="a"*32):
+            return self.shell(self.script + "\nwait", INVOCATION_ID=invocation)
+        self.assertEqual(run(), "")
+        self.write("var/lib/nvegpu/game-screen", "eDP-2")
+        self.assertEqual(run("bad"), "")
+        self.assertEqual(run(), "--user --no-block --collect --quiet --unit=egpu-amd-dp-" +
+                         "a"*32 + " --setenv=EGPU_GAMESCOPE_INVOCATION=" + "a"*32 +
+                         " /usr/bin/python3 -I -u " + str(helper) + " --amd-external")
+        (self.root / "sys/class/dmi/id/product_name").unlink()
+        self.handheld(device="0x150e")
+        self.dock(device="0x73bf")
+        self.assertIn("--amd-external", run())
+        self.dock(vendor="0x8086", device="0xe20b")
+        self.assertIn("--amd-external", run())
+        self.dock()
+        self.write("stub.py", "# EGPU_GAMESCOPE_INVOCATION")
+        self.assertEqual(run(), "")
+        self.write("stub.py", "# --amd-external")
+        runner.unlink()
+        self.assertEqual(run(), "")
+
     def test_legion_saved_screen(self):
         self.legion()
         self.dock()
