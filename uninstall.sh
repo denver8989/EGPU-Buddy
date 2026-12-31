@@ -20,7 +20,7 @@ if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release &&
   fi
 fi
 userctl(){ if [ "$AS_ROOT" = 1 ]; then runuser -u "$USER_NAME" -- env "XDG_RUNTIME_DIR=/run/user/$USER_UID" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$USER_UID/bus" systemctl --user "$@"; else systemctl --user "$@"; fi; }
-map_dest(){ case "$1" in system/*) echo "/${1#system/}";; user/*) echo "$USER_HOME/${1#user/}";; esac; }
+. "$ROOT/packaging/buddy-paths.sh"
 restore_or_remove(){ # $1 dest ; run in the right privilege context
   # A backup is only worth restoring if it is something that was here BEFORE this project. Every
   # reinstall backs up the file it replaces, so after a few updates the newest backup is simply an
@@ -69,12 +69,12 @@ runtime_leftovers(){
 }
 
 # ROG Ally / XG Mobile: decided now, while egpu-detect and the XG Mobile marker still exist (both are removed below)
-AX=0; { [ "$(/usr/local/sbin/egpu-detect --device 2>/dev/null)" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ]; } && AX=1
+AX=0; { [ "$($BUDDY_PREFIX/sbin/egpu-detect --device 2>/dev/null)" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ]; } && AX=1
 # Mod Maniac diagnostic help was left on: the Decky plugins it switched off come back (Decky's own list), before the tool
 # and its record are removed. Decky reads the list when it starts: restarted once at the very end.
 MM_RESTORED=0
-if [ "${1:-}" != "--verify" ] && [ -e /var/lib/nvegpu/mod-maniac.json ] && [ -x /usr/local/sbin/egpu-mod-maniac ]; then   # --verify changes nothing
-  if sudo /usr/local/sbin/egpu-mod-maniac off "$USER_HOME" --no-restart; then MM_RESTORED=1; fi
+if [ "${1:-}" != "--verify" ] && [ -e /var/lib/nvegpu/mod-maniac.json ] && [ -x $BUDDY_PREFIX/sbin/egpu-mod-maniac ]; then   # --verify changes nothing
+  if sudo $BUDDY_PREFIX/sbin/egpu-mod-maniac off "$USER_HOME" --no-restart; then MM_RESTORED=1; fi
 fi
 # ROG Ally / XG Mobile: the session's Steam LD_PRELOAD drop-in (NVIDIA settings loader next to Ally Companion's library)
 if [ "$AX" = 1 ] && [ -e "$USER_HOME/.config/systemd/user/steam-launcher.service.d/zzzz-egpu-buddy-nvt.conf" ]; then
@@ -85,19 +85,23 @@ fi
 # before a from-scratch reinstall. Prints nothing and exits 0 when the machine is clean.
 if [ "${1:-}" = "--verify" ]; then
   left=0
+  if [ "$BUDDY_PREFIX" != /usr/local ] && [ -e /usr/local/sbin/nv-egpu-buddy-privileged ]; then
+    echo "LEFT  legacy Buddy files on the system partition (/usr/local)"
+    left=1
+  fi
   for f in $(cd "$ROOT" && find system user -type f); do
     d=$(map_dest "$f"); [ -e "$d" ] && { echo "LEFT  $d"; left=1; }
   done
-  for f in /usr/local/sbin/egpu-* /usr/local/sbin/nv-egpu-buddy-* /usr/local/sbin/*.bak-egpu-buddy-*; do
+  for f in $BUDDY_PREFIX/sbin/egpu-* $BUDDY_PREFIX/sbin/nv-egpu-buddy-* $BUDDY_PREFIX/sbin/*.bak-egpu-buddy-*; do
     [ -e "$f" ] && { echo "LEFT  $f"; left=1; }
   done
   for d in $(runtime_leftovers) /etc/sudoers.d/zz-steamos-egpu-buddy /etc/sudoers.d/steamos-egpu-buddy \
            /etc/extensions/egpu-nvidia.raw /etc/extensions/egpu-nvidia /home/.egpu-buddy /home/.egpu-buddy-* \
-           /etc/plasmalogin.conf.d/zz-egpu-buddy-session.conf /etc/sddm.conf.d/zz-egpu-buddy-session.conf; do
+           /etc/{plasmalogin,sddm}.conf.d/{zz,zzs,zzz}-egpu-buddy-session.conf; do
     [ -e "$d" ] && { echo "LEFT  $d"; left=1; }
   done
   grep -q '^sysext /usr ' /proc/mounts 2>/dev/null && { echo "LEFT  driver extension still merged into /usr"; left=1; }
-  [ "$AX" = 1 ] && for d in "$USER_HOME/.config/systemd/user/gamescope-session.service.d/zzz-nv-egpu-buddy-ally.conf" /etc/sddm.conf.d/zzs-egpu-buddy-session.conf; do
+  [ "$AX" = 1 ] && for d in "$USER_HOME/.config/systemd/user/gamescope-session.service.d/zzz-nv-egpu-buddy-ally.conf"; do
     [ -e "$d" ] && { echo "LEFT  $d"; left=1; }
   done
   grep -qE '^IgnorePkg.*\b(nvidia-utils|lib32-nvidia-utils|opencl-nvidia|lib32-opencl-nvidia)\b' /etc/pacman.conf 2>/dev/null &&
@@ -119,7 +123,7 @@ if [ "${1:-}" = "--verify" ]; then
   exit $left
 fi
 # SteamOS: a merged driver extension makes /usr (with /usr/local) read-only; it goes away below anyway, so unmerge first
-if command -v steamos-readonly >/dev/null 2>&1 && grep -q '^sysext /usr ' /proc/mounts 2>/dev/null; then
+if { [ "$BUDDY_PREFIX" = /usr/local ] || [ -e /etc/extensions/egpu-nvidia ] || [ -e /etc/extensions/egpu-nvidia.raw ]; } && command -v steamos-readonly >/dev/null 2>&1 && grep -q '^sysext /usr ' /proc/mounts 2>/dev/null; then
   [ -d /sys/module/nvidia ] && { echo "The NVIDIA driver is loaded (eGPU in use). Safe Detach, unplug the eGPU, then uninstall again. Nothing was changed."; exit 21; }
   sudo systemd-sysext unmerge >/dev/null 2>&1 || { echo "could not unmerge the driver extension. Reboot with the eGPU unplugged and uninstall again. Nothing was changed."; exit 21; }
 fi
@@ -127,22 +131,22 @@ fi
 # left behind by the uninstall (ROG Xbox Ally X: after an uninstall and a restart the system looped and SteamOS was
 # reinstalled). egpu-gamescope-repair's drop-in sorts after every other one and starts ~/.local/bin/nv-egpu-gamescope-session,
 # which the uninstall deletes: Game Mode then failed at once on every login and the login manager started it again, for
-# ever. The SDDM pin zzs-egpu-buddy-session.conf was missed too: "egpu-dm-session unpin" below runs after that script is
-# deleted, and its fallback list has only the old names.
+# ever.
 if [ "$AX" = 1 ]; then
   rm -f "$USER_HOME/.config/systemd/user/gamescope-session.service.d/zzz-nv-egpu-buddy-ally.conf"
-  sudo rm -f /etc/sddm.conf.d/zzs-egpu-buddy-session.conf
 fi
 userctl disable --now egpu-stream-cec.service egpu-driver-lab-watch.timer 2>/dev/null; rm -f "$USER_HOME/.config/systemd/user/cecd.service.d/egpu-buddy-stream.conf"
 userctl disable --now egpu-display-failover.service egpu-wake-guard.service egpu-screen-watch.service egpu-buddy-tray.service 2>/dev/null
 # the experimental NVIDIA settings' clock hold back to the driver, while the helper is still here (normally it ends with the game)
 userctl stop egpu-nvidia-perf.service >/dev/null 2>&1 || true
-[ -e /run/nvegpu/perf-lock ] && sudo /usr/local/sbin/nv-egpu-buddy-privileged nvidia-perf reset >/dev/null 2>&1
+[ -e /run/nvegpu/perf-lock ] && sudo $BUDDY_PREFIX/sbin/nv-egpu-buddy-privileged nvidia-perf reset >/dev/null 2>&1
 sudo pkill -f "who=EGPU Buddy keep awake" >/dev/null 2>&1 || true   # Keep awake sleep block
 # Setup > Games "Keep each GPU's shaders": the folders kept aside go back into Steam's shadercache before the tool goes
 [ -x "$USER_HOME/.local/bin/egpu-mode-keep" ] && EGPU_KEEP_HOME="$USER_HOME" python3 "$USER_HOME/.local/bin/egpu-mode-keep" --release 2>/dev/null || true
+sudo "$BUDDY_PREFIX/sbin/egpu-dm-session" unpin >/dev/null 2>&1 || true
+sudo rm -f /etc/{plasmalogin,sddm}.conf.d/{zz,zzs,zzz}-egpu-buddy-session.conf
 cd "$ROOT"; find user -type f | while read -r f; do restore_or_remove "$(map_dest "$f")"; done
-sudo bash -c "$(declare -f restore_or_remove); [ -e /etc/inputplumber/devices.d/70-egpu-buddy-acer-atlas8.yaml ] && /usr/local/sbin/egpu-atlas8-inputplumber off >/dev/null 2>&1; systemctl disable egpu-mount.service egpu-boot-enumerate.service egpu-conditional-session.service egpu-buddy-selfheal.service egpu-buddy-resume.service egpu-amd-presleep.service egpu-dm-watch.path egpu-buddy-shutdown.service egpu-driver-trial-boot.service egpu-decky-guard.service egpu-flight-recorder.service egpu-buddy-gamescope-repair.path egpu-buddy-gamescope-repair.service egpu-buddy-gamescope-repair.timer egpu-driver-prebuild.timer egpu-driver-prebuild.service egpu-touchpad.service egpu-legion-pad.service egpu-usrlocal-keep.service egpu-usrlocal-keep.path 2>/dev/null; $(cd "$ROOT" && find system -type f | while read -r f; do printf 'restore_or_remove %q\n' "$(map_dest "$f")"; done); udevadm control --reload; systemctl daemon-reload"
+sudo bash -c "$(declare -f restore_or_remove); [ -e /etc/inputplumber/devices.d/70-egpu-buddy-acer-atlas8.yaml ] && $BUDDY_PREFIX/sbin/egpu-atlas8-inputplumber off >/dev/null 2>&1; systemctl disable egpu-mount.service egpu-boot-enumerate.service egpu-conditional-session.service egpu-buddy-selfheal.service egpu-buddy-resume.service egpu-amd-presleep.service egpu-dm-watch.path egpu-buddy-shutdown.service egpu-driver-trial-boot.service egpu-decky-guard.service egpu-flight-recorder.service egpu-buddy-gamescope-repair.path egpu-buddy-gamescope-repair.service egpu-buddy-gamescope-repair.timer egpu-driver-prebuild.timer egpu-driver-prebuild.service egpu-touchpad.service egpu-legion-pad.service egpu-usrlocal-keep.service egpu-usrlocal-keep.path 2>/dev/null; $(cd "$ROOT" && find system -type f | while read -r f; do printf 'restore_or_remove %q\n' "$(map_dest "$f")"; done); udevadm control --reload; systemctl daemon-reload"
 [ "${EGPU_KEEP_PLUGIN:-0}" = 1 ] || sudo rm -rf "$USER_HOME/homebrew/plugins/EGPU-Buddy"
 [ "${EGPU_KEEP_PLUGIN:-0}" = 1 ] || rm -rf "$USER_HOME/.local/share/steamos-egpu-buddy"; rm -f "$USER_HOME/.local/share/applications/egpu-safe-detach.desktop" "$USER_HOME/.local/share/applications/egpu-buddy-report.desktop" "$USER_HOME/Desktop/egpu-buddy-report.desktop" "$USER_HOME/.config/autostart/egpu-buddy-tray.desktop" "$USER_HOME/Desktop/egpu-buddy.desktop" "$USER_HOME/Desktop/egpu-safe-detach.desktop"; rm -rf "$USER_HOME/.local/share/egpu-buddy" "$USER_HOME/.local/bin/egpu-buddy" "$USER_HOME/.local/share/applications/egpu-buddy.desktop"
 # Bazzite: the Game Mode hook (only our own sessions.d files) and the Bazzite gamescope build
@@ -159,7 +163,7 @@ if [ -e /etc/systemd/system/egpu-buddy-jobs.path ]; then   # Bazzite: the plugin
   sudo rm -f /etc/systemd/system/egpu-buddy-jobs.path /etc/systemd/system/egpu-buddy-jobs.service /usr/local/sbin/egpu-buddy-jobs /usr/local/bin/qdbus6
   [ "$(readlink /usr/local/bin/qdbus 2>/dev/null)" = qdbus6 ] && sudo rm -f /usr/local/bin/qdbus
 fi
-[ -d /usr/local/lib/egpu-buddy ] && sudo rm -rf /usr/local/lib/egpu-buddy
+[ -d $BUDDY_PREFIX/lib/egpu-buddy ] && sudo rm -rf $BUDDY_PREFIX/lib/egpu-buddy
 # SteamOS: the driver extension and build root on /home, the OS-update keep-list, the GRUB drop-in (+ regenerate GRUB)
 if compgen -G "/home/.egpu-buddy*" >/dev/null || [ -L /etc/extensions/egpu-nvidia ] || [ -L /etc/extensions/egpu-nvidia.raw ]; then
   echo "removing the NVIDIA driver extension (SteamOS)"
@@ -169,7 +173,6 @@ if compgen -G "/home/.egpu-buddy*" >/dev/null || [ -L /etc/extensions/egpu-nvidi
 fi
 # beta driver trial: its own image + build root (SteamOS, /home/.egpu-buddy-615) and its records
 sudo rm -rf /home/.egpu-buddy-615 /home/.egpu-buddy-620 /home/.egpu-buddy-[0-9]*.[0-9]* /var/lib/nvegpu/driver-trial /etc/nv-egpu-buddy/driver-dir /var/lib/nvegpu/driver-switch-615 /var/lib/nvegpu/driver-switch-615-done /var/lib/nvegpu/driver-switch-620 /var/lib/nvegpu/driver-switch-620-done /var/lib/nvegpu/driver-update-*-offered /etc/nv-egpu-buddy/vram-test-patch
-sudo /usr/local/sbin/egpu-dm-session unpin >/dev/null 2>&1 || sudo rm -f /etc/plasmalogin.conf.d/zz-egpu-buddy-session.conf /etc/sddm.conf.d/zz-egpu-buddy-session.conf /etc/plasmalogin.conf.d/zz-steamos-autologin.conf
 sudo rm -f /etc/sudoers.d/steamos-egpu-buddy /etc/sudoers.d/zz-steamos-egpu-buddy
 sudo rm -f /etc/atomic-update.conf.d/egpu-buddy.conf /etc/X11/xorg.conf.d/10-egpu-buddy-builtin-gpu.conf /etc/modprobe.d/zz-nvidia-egpu-pcie-gen3.conf /etc/modprobe.d/egpu-buddy-dp-cec.conf /var/lib/nvegpu/touchpad.json /etc/modprobe.d/zz-egpu-xgm-no-nouveau.conf /var/lib/nvegpu/xg-mobile-seen
 # The install pins the NVIDIA userspace by adding it to pacman's IgnorePkg. Leaving that behind means
@@ -231,10 +234,16 @@ sudo rm -f /etc/nv-egpu-buddy/version
 # an old routing file. Listed in one place so --verify can check the same set.
 runtime_leftovers | while read -r d; do sudo rm -rf "$d"; done
 sudo rm -rf /var/log/egpu-*.log /var/log/egpu-buddy /run/nvegpu/* 2>/dev/null
+if [ "$BUDDY_PREFIX" = /opt/egpu-buddy ]; then
+  if [ -e /usr/local/sbin/nv-egpu-buddy-privileged ]; then
+    echo "Legacy Buddy files in /usr/local are still on the system partition."
+  fi
+  sudo rmdir "$BUDDY_PREFIX"/{bin,sbin,lib,share/egpu-buddy,share} "$BUDDY_PREFIX" 2>/dev/null || true
+fi
 userctl daemon-reload
 if [ "$MM_RESTORED" = 1 ]; then sudo systemd-run --collect --quiet --on-active=5 systemctl try-restart plugin_loader.service >/dev/null 2>&1 || true; fi
-if [ -n "${UNINSTALL_INCOMPLETE:-}" ] || ls /usr/local/sbin/egpu-* /usr/local/sbin/nv-egpu-buddy-* >/dev/null 2>&1; then
-  echo "WARNING: some files could not be removed. Run 'sudo steamos-readonly disable' and uninstall again."
+if [ -n "${UNINSTALL_INCOMPLETE:-}" ] || ls $BUDDY_PREFIX/sbin/egpu-* $BUDDY_PREFIX/sbin/nv-egpu-buddy-* >/dev/null 2>&1; then
+  echo "WARNING: some files could not be removed. Check the paths above before retrying."
   echo "done, but INCOMPLETE — run uninstall.sh --verify to see what is left."
   exit 9
 fi

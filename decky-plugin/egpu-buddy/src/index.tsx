@@ -149,6 +149,9 @@ const XGM_COLORS: [string, string][] = [["ff0000", "Red"], ["ff6000", "Orange"],
 const resetClocks = callable<[], Result>("reset_clocks");
 type KernelChoice = { id: string; state: "yes" | "no" | "ask" | "blocked"; by?: string };
 type Setup = { kernel_choices?: KernelChoice[]; gamescope_carrying?: { from: string; to: string; started: number; try: string } | null; track?: string; machine?: string; gm_restart?: boolean; driver_building?: string; started?: number; expect?: string; driver_ready?: boolean; slow_build?: boolean; cmdline_pending?: boolean; installed_vendor?: string; egpu_on_bus?: string; untested?: string; accepted_untested?: boolean; installed_version: string; payload_version: string; needs_reboot: boolean; helpers_present: boolean; busy: boolean; step: string; rc: number | null; progress: number; can_build_driver: boolean; cmdline_missing: string; unsupported: string; log: string };
+type LegacyFiles = { count: number; skipped: number; token: string; kept: boolean };
+const getLegacy = callable<[], LegacyFiles | null>("get_legacy_files");
+const legacyAction = callable<[string, string], Result>("legacy_action");
 const getSetup = callable<[], Setup>("get_setup_status");
 type Conflict = { id: string; name: string; url: string; why: string; evidence: string[]; removable?: boolean };
 const getConflicts = callable<[], Conflict[]>("get_conflicts");   // other eGPU tools that change the same things
@@ -690,6 +693,7 @@ function Content() {
   const [pr, setPr] = useState<ProtonStatus | null>(null);
   const [gs, setGs] = useState<GameNv | null>(null);
   const [logOpen, setLogOpen] = useState<"" | "setup" | "trial">("");   // logs stay folded away unless asked for
+  const [legacy, setLegacy] = useState<LegacyFiles | null>(null);
   const [su, setSu] = useState<Setup | null>(null);
   const [up, setUp] = useState<Upd | null>(null);
   const [tv, setTv] = useState<{ enabled: boolean; paired: string[] } | null>(null);
@@ -755,6 +759,9 @@ function Content() {
   useEffect(() => { if (!visible) return; refresh(); const t = setInterval(refresh, su?.busy ? 1000 : 3000); return () => clearInterval(t); }, [visible, su?.busy]);
 
   // Bazzite: with OpenGamepadUI running, Steam's running-app entry can be OpenGamepadUI itself; there the backend's check decides
+  useEffect(() => {
+    if (visible && tab === "setup" && !su?.busy) getLegacy().then(setLegacy).catch(() => setLegacy(null));
+  }, [visible, tab, su?.busy]);
   const gameUp = !!(s?.game_running || (!s?.ogui && Router.MainRunningApp));
   // ROG Ally / XG Mobile (s.ally_xgm, the CLAUDE.md gate): a setting's control stays enabled while it is applied. Disabling the
   // control the controller is on moves Steam's focus to the top of the panel, so after every change the user had to scroll
@@ -765,6 +772,12 @@ function Content() {
   const run = async (fn: () => Promise<Result>) => { if (keepFocus && running.current) { ui("change ignored: one is still running"); return; } running.current = true;
     const t0 = Date.now(); ui(`change started (page ${keepPage.tab})`);
     setBusy(true); try { const r = await fn(); setMsg(r.message); ui(`change done in ${Date.now() - t0} ms: ${r.ok ? "ok" : "failed"} ${String(r.message ?? "").slice(0, 120)}`); } catch (e) { setMsg(`${e}`); ui(`change error: ${e}`); } finally { running.current = false; setBusy(false); refresh(); } };
+  const changeLegacy = (action: string, token: string) => run(async () => {
+    const result = await legacyAction(action, token);
+    toaster.toast({ title: appName(), body: result.message, duration: 10000 });
+    setLegacy(await getLegacy());
+    return result;
+  });
   // the small settings button in a screen's corner: resolution, refresh rate, preferred screen
   const gear = (conn: string, label: string, pos: Record<string, string> = {}) => (
     <DialogButton style={{ ...pos, width: "32px", minWidth: "32px", height: "32px", padding: 0, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center" }}
@@ -1167,6 +1180,24 @@ function Content() {
           )}
         </>
       )}
+      {tab === "setup" && !nvb && legacy && (
+        <PanelSection title="Old SteamOS files">
+          <PanelSectionRow><div style={{ fontSize: "13px" }}>
+            {legacy.count > 0 && <div>{legacy.count} verified files in /usr/local. Buddy now uses /opt/egpu-buddy. {legacy.kept ? "Kept by request." : "You can leave these until the next SteamOS image update."}</div>}
+            {legacy.skipped > 0 && <div>{legacy.skipped} unverified files will be left untouched.</div>}
+          </div></PanelSectionRow>
+          {legacy.count > 0 && !legacy.kept && <PanelSectionRow>
+            <ButtonItem layout="below" disabled={busy || !!su?.busy || gameUp} onClick={() => changeLegacy("keep", legacy.token)}>Keep files (recommended)</ButtonItem>
+          </PanelSectionRow>}
+          {legacy.count > 0 && <PanelSectionRow>
+            <ButtonItem layout="below" disabled={busy || !!su?.busy || gameUp} onClick={() => showModal(
+              <ConfirmModal strTitle="Remove old Buddy files?" bDestructiveWarning strOKButtonText="Remove files" strCancelButtonText="Cancel"
+                strDescription={`SteamOS read-only protection will be temporarily disabled to delete ${legacy.count} verified files in /usr/local, then re-enabled. Unverified files stay in place. Do not shut down during cleanup.`}
+                onOK={() => changeLegacy("remove", legacy.token)} />)}>Remove old files</ButtonItem>
+          </PanelSectionRow>}
+        </PanelSection>
+      )}
+
       {tab === "setup" && (
         <PanelSection title="System integration">
           <PanelSectionRow><div style={{ fontSize: "12px" }}>

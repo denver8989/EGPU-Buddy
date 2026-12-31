@@ -127,7 +127,6 @@ _started = time.time()
 # pre-release through its official installer (egpu-decky-prerelease: backup + automatic rollback). At most once a day, and
 # only when a newer pre-release than the installed loader exists. Setting "decky_prerelease_repair": true/false overrides.
 _decky_ui = {"seen": 0.0, "gs_since": 0.0}
-DECKY_REPAIR = "/usr/local/sbin/egpu-decky-prerelease"
 def _steamos_branch():
     rc, out, _ = _sh(["steamos-select-branch", "-c"], 5) if shutil.which("steamos-select-branch") else (1, "", "")
     return out.strip().split()[0].lower() if rc == 0 and out.strip() else ""
@@ -241,11 +240,7 @@ STAGES = (("== preflight", 3, "Checking the system"), ("== installing user files
 # the one long stage with countable output: the compile prints ~15,500 lines (measured, same with any -j) until the next marker
 SPAN = {"==> Starting build()": (15500, 80)}
 RC_NO_DRIVER = 20   # install.sh on SteamOS: everything installed except the NVIDIA driver extension
-# install.sh cannot write /usr/local while the driver extension is merged and the eGPU is in use.
-# That is NOT a failed update: the new payload has already been unpacked into the self-heal source,
-# and the boot path installs it when the versions differ — before the eGPU is brought up, with no
-# session to disturb. So the update is STAGED and finishes on the next reboot. Nobody should have
-# to unplug an eGPU to update the software that manages it.
+# A busy NVIDIA extension can defer driver work until the next boot.
 RC_STAGED = 21
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -253,10 +248,6 @@ ST = "/run/nvegpu"
 GM_STATUS = f"{ST}/gm-status.json"
 GM_PENDING = f"{ST}/gm-attach-pending"
 DESKTOP_STATUS = f"/run/user/{UID}/nv-egpu-buddy/safe-detach-status.json"
-PRIV = "/usr/local/sbin/nv-egpu-buddy-privileged"
-SWITCH = "/usr/local/sbin/egpu-gamemode-switch"
-DETACH = "/usr/local/sbin/egpu-gamemode-detach"
-REATTACH = "/usr/local/sbin/egpu-reattach"
 PLUGIN_BACKUP = f"{USER_HOME}/homebrew/egpu-buddy-plugin-backup"
 FLOOD_LOCKOUT = "/var/lib/nvegpu/flood-lockout"; FLOOD_HISTORY = "/var/lib/nvegpu/flood-history"
 GPU_RE = re.compile(r"^(\S+) 0300: 10de:")   # any NVIDIA VGA-class device
@@ -283,6 +274,26 @@ def _read(path, default=""):
         return default
 
 
+def _refresh_helper_paths():
+    global PREFIX, SBIN, DECKY_REPAIR, PRIV, SWITCH, DETACH, REATTACH, GENERIC, TRIAL, DETECT, MODMANIAC
+    PREFIX = "/usr/local"
+    if shutil.which("steamos-readonly") and _read("/etc/nv-egpu-buddy/track") != "nv-gpu-buddy":
+        if os.path.isfile("/opt/egpu-buddy/sbin/nv-egpu-buddy-privileged") or not _read("/etc/nv-egpu-buddy/version"):
+            PREFIX = "/opt/egpu-buddy"
+    SBIN = f"{PREFIX}/sbin"
+    DECKY_REPAIR = f"{SBIN}/egpu-decky-prerelease"
+    PRIV = f"{SBIN}/nv-egpu-buddy-privileged"
+    SWITCH = f"{SBIN}/egpu-gamemode-switch"
+    DETACH = f"{SBIN}/egpu-gamemode-detach"
+    REATTACH = f"{SBIN}/egpu-reattach"
+    GENERIC = f"{SBIN}/egpu-generic"
+    TRIAL = f"{SBIN}/egpu-driver-trial"
+    DETECT = f"{SBIN}/egpu-detect"
+    MODMANIAC = f"{SBIN}/egpu-mod-maniac"
+
+
+_refresh_helper_paths()
+
 _INTEL_HOST = "GenuineIntel" in _read("/proc/cpuinfo")[:2000]   # Intel handheld (testing welcome); AMD hosts never enter that path
 
 
@@ -302,15 +313,14 @@ def _gpu_bdf():
     return ""
 
 
-GENERIC = "/usr/local/sbin/egpu-generic"   # the AMD / Intel eGPU path (beta)
 
 
 def _generic_egpu():
     """An AMD or Intel eGPU (egpu-detect: a display-class device that is not the built-in GPU): (bdf, vendor, card) or None.
     The NVIDIA checks above match 10de only, so without this the plugin showed "No eGPU attached" and offered no Safe Detach."""
-    if not os.path.exists("/usr/local/sbin/egpu-detect"):
+    if not os.path.exists(f"{SBIN}/egpu-detect"):
         return None
-    f = _sh(["/usr/local/sbin/egpu-detect"], 5)[1].split()
+    f = _sh([f"{SBIN}/egpu-detect"], 5)[1].split()
     return (f + [""])[:3] if len(f) >= 2 and f[1] != "nvidia" else None
 
 
@@ -572,7 +582,7 @@ def _screen_state(name):
         def refresh():
             global _screen_states
             try:
-                out = _sh(["/usr/local/sbin/egpu-screen", "list"], 30)[1]
+                out = _sh([f"{SBIN}/egpu-screen", "list"], 30)[1]
                 _screen_states = {j["connector"]: j["state"] for j in (json.loads(l) for l in out.splitlines() if l.startswith("{"))}
             finally:
                 _screen_lock.release()
@@ -780,7 +790,7 @@ def _vram_loaded():
         return len(bid) >= 16 and bid in data
     except (OSError, subprocess.SubprocessError):
         return False
-TRIAL = "/usr/local/sbin/egpu-driver-trial"; TRIAL_STATE = "/var/lib/nvegpu/driver-trial"; TRIAL_LOG = "/var/log/egpu-driver-trial.log"
+TRIAL_STATE = "/var/lib/nvegpu/driver-trial"; TRIAL_LOG = "/var/log/egpu-driver-trial.log"
 
 
 def _trial():
@@ -800,7 +810,7 @@ def _ally_xgm():
     if _ALLY_XGM is True: return True
     if os.path.exists("/var/lib/nvegpu/xg-mobile-seen"): _ALLY_XGM = True; return True
     if _ALLY_XGM is None or time.time() - _ALLY_XGM > 60:
-        _ALLY_XGM = True if _sh(["/usr/local/sbin/egpu-detect", "--device"], 5)[1].strip() == "rog-ally" else time.time()
+        _ALLY_XGM = True if _sh([f"{SBIN}/egpu-detect", "--device"], 5)[1].strip() == "rog-ally" else time.time()
     return _ALLY_XGM is True
 
 
@@ -855,6 +865,18 @@ def _trial_progress():
     return round(pct), label
 
 
+def _legacy_files():
+    helper = f"{SBIN}/egpu-legacy-cleanup"
+    if PREFIX != "/opt/egpu-buddy" or _track() or not os.path.isfile(helper):
+        return None
+    rc, out, err = _sh([helper, "scan"])
+    if rc:
+        return None
+    report = json.loads(out)
+    report["kept"] = os.path.exists("/etc/nv-egpu-buddy/legacy-kept")
+    return report if report["count"] or report["skipped"] else None
+
+
 def _operation_in_progress():
     st = _json(GM_STATUS).get("state", "")
     return os.path.exists(GM_PENDING) or st in ("DETACHING", "SWITCHING") or _setup["busy"] or _game_running() or _trial()["running"]
@@ -890,7 +912,7 @@ def _machine():
     """egpu-detect --machine (handheld | nv-desktop BDF | nv-laptop BDF | pc-no-nv | egpu): only SUGGESTS the NV GPU Buddy
     mode before a first install; the user confirms it. Cached a minute (it reads sysfs only)."""
     if time.time() - _machine_cache["t"] > 60:
-        det = next((d for d in ("/usr/local/sbin/egpu-detect", os.path.join(PLUGIN_DIR, "egpu-detect")) if os.path.exists(d)), "")
+        det = next((d for d in (f"{SBIN}/egpu-detect", os.path.join(PLUGIN_DIR, "egpu-detect")) if os.path.exists(d)), "")
         _machine_cache.update(t=time.time(), v=(_sh(["bash", det, "--machine"], 5)[1].strip() if det else "") or "egpu")
     return _machine_cache["v"]
 
@@ -1054,15 +1076,15 @@ def _clean_env(**extra):
 def _kernel_choices():
     """AMD / Intel installs: the user's answer per startup setting ([{id, state: yes|no|ask|blocked, by}]); empty on NVIDIA (GitHub #19)."""
     if _installed_vendor() != "amd" or not os.path.exists("/etc/nv-egpu-buddy/kernel-choice"): return []
-    rc, out, _ = _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--choices"], 5)
+    rc, out, _ = _sh([f"{SBIN}/egpu-kernel-cmdline", "--choices"], 5)
     return [dict(zip(("id", "state", "by"), l.split())) for l in out.splitlines() if len(l.split()) in (2, 3)] if rc == 0 else []
 
 
 def _cmdline_reboot_needed():
     """True only when the RUNNING kernel lacks parameters this software needs."""
-    if not os.path.exists("/usr/local/sbin/egpu-kernel-cmdline"):
+    if not os.path.exists(f"{SBIN}/egpu-kernel-cmdline"):
         return False
-    return _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--check"], 5)[0] != 0
+    return _sh([f"{SBIN}/egpu-kernel-cmdline", "--check"], 5)[0] != 0
 
 
 # Files Game Mode only reads when it starts (session script, gamescope build and its shims, gamescope scripts, the session
@@ -1090,7 +1112,6 @@ def _session_fingerprint():
 
 def _setup_worker(action, with_driver=False, version=None, vendor=""):
     env = _clean_env(EGPU_TARGET_USER=USER, HOME=USER_HOME, EGPU_AUTO_YES="1", EGPU_ACCEPT_UNTESTED="1" if _accepted() else "0")
-    ro = shutil.which("steamos-readonly")
     try:
         if action == "install":
             before = _session_fingerprint(); _setup["gm_restart"] = False
@@ -1110,7 +1131,6 @@ def _setup_worker(action, with_driver=False, version=None, vendor=""):
             subprocess.run(["chown", "-R", USER, SYSDIR], env=_clean_env())
             comps = SETUP_COMPONENTS + (",driver" if (shutil.which("pacman") or IS_BAZZITE) and "driver" not in SETUP_COMPONENTS and os.environ.get("EGPU_SETUP_NO_DRIVER") != "1" else "")
             env.update(EGPU_COMPONENTS=comps, EGPU_PREBUILT_GAMESCOPE=f"{SYSDIR}/prebuilt/gamescope-gbm")
-            if ro: subprocess.run([ro, "disable"], env=_clean_env())
             _slog("running install.sh", 6)
             # An AMD (or Intel) eGPU skips the two NVIDIA-only components: the patched nvidia-open
             # build, which is the long part of an install, and the GBM-scanout gamescope, which only
@@ -1120,7 +1140,8 @@ def _setup_worker(action, with_driver=False, version=None, vendor=""):
             if vendor in ("nv-gpu-buddy", "nv-gpu-buddy-card"):   # chosen and confirmed twice in the plugin (NV GPU Buddy)
                 env.update(EGPU_TRACK="nv-gpu-buddy", EGPU_NV_CARD_COMING="1" if vendor == "nv-gpu-buddy-card" else "0")
             rc = _run_logged(_argv, env, SYSDIR)
-            if ro: subprocess.run([ro, "enable"], env=_clean_env())
+            if rc == 0:
+                _refresh_helper_paths()
             # only a running Game Mode can be behind; otherwise the next start picks the new files up anyway
             _setup["gm_restart"] = rc == 0 and _gamescope_running() and _session_fingerprint() != before
             _slog("Game Mode restart " + ("needed: files it loads at start changed" if _setup["gm_restart"] else "not needed"), 99)
@@ -1128,10 +1149,8 @@ def _setup_worker(action, with_driver=False, version=None, vendor=""):
             if not os.path.exists(f"{SYSDIR}/uninstall.sh"):
                 raise RuntimeError("no installed copy to uninstall from")
             env.update(EGPU_KEEP_PLUGIN="1")
-            if ro: subprocess.run([ro, "disable"], env=_clean_env())
             _slog("running uninstall.sh", 10)
             rc = _run_logged(["bash", f"{SYSDIR}/uninstall.sh"], env, SYSDIR)
-            if ro: subprocess.run([ro, "enable"], env=_clean_env())
         _setup["rc"] = rc
         _slog(f"{action} finished rc={rc}" + ("" if rc == 0 else " (see log)"), 100)
         if action == "install":
@@ -1148,7 +1167,6 @@ def _setup_worker(action, with_driver=False, version=None, vendor=""):
         _setup["busy"] = False
 
 
-DETECT = "/usr/local/sbin/egpu-detect"
 
 
 def _untested():
@@ -1393,7 +1411,7 @@ def _hw_line():
     # the dock as it is NOW, with its name (the recorded value is from the last update, often taken with nothing plugged
     # in: an Aoostar AG02 read "dock none"); XG Mobile only named when one is or was there - on a phone the line broke after
     # "XG Mobile" and the "no" read like a detected XG Mobile (Legion Go 1 + AG02 report)
-    dock = _sh(["/usr/local/sbin/egpu-detect", "--dock"], 5)[1] or d.get("dock", "?")
+    dock = _sh([f"{SBIN}/egpu-detect", "--dock"], 5)[1] or d.get("dock", "?")
     names = [f"{_read(t + '/vendor_name')} {_read(t + '/device_name')}".strip() for t in sorted(glob.glob("/sys/bus/thunderbolt/devices/*-*"))
              if re.fullmatch(r"\d+-\d+", os.path.basename(t)) and _read(t + "/device_name")]
     dock = f"{dock} ({', '.join(names)})" if names and dock != "none" else ("not connected" if dock == "none" else dock)
@@ -1414,7 +1432,7 @@ def _dock_label(bdf):
     """'ASUS ROG XG Mobile' when the eGPU sits in one (the GPU name alone, "RTX 5070 Ti Laptop GPU", does not say so);
     '' for any other dock. Looked up once per attached GPU."""
     if _dock_cache["bdf"] != bdf:
-        dock = _sh(["/usr/local/sbin/egpu-detect", "--dock"], 5)[1] if bdf else ""
+        dock = _sh([f"{SBIN}/egpu-detect", "--dock"], 5)[1] if bdf else ""
         _dock_cache.update(bdf=bdf, label="ASUS ROG XG Mobile" if dock.startswith("xg-mobile") else "")
     return _dock_cache["label"]
 
@@ -1501,7 +1519,7 @@ def _xg_power_report(bdf):
                + " ".join(unit.split()))
     out += [l[:300] for l in _sh(["journalctl", "-b", "--no-pager", "-o", "short-monotonic", "-u", "nvidia-powerd.service"], 10)[1].splitlines()[-15:]]
     out.append("USB (ASUS): " + ("; ".join(_sh(["lsusb", "-d", "0b05:"], 5)[1].splitlines()) or "none"))
-    out.append("egpu-xgm: " + (_sh(["/usr/local/sbin/egpu-xgm", "status"], 10)[1] or "not installed or no answer"))
+    out.append("egpu-xgm: " + (_sh([f"{SBIN}/egpu-xgm", "status"], 10)[1] or "not installed or no answer"))
     out += [l[:300] for l in _sh(["journalctl", "-b", "--no-pager", "-o", "short-monotonic", "-u", "egpu-xgm-powercap", "-u", "egpu-xgm-restore"], 10)[1].splitlines()[-10:]]
     wmi = [f"{os.path.basename(p)}={_read(p)}" for p in sorted(glob.glob("/sys/devices/platform/asus-nb-wmi/egpu_*"))]
     out.append("asus-wmi: " + (" ".join(wmi) or "no egpu_* attributes"))
@@ -1528,7 +1546,7 @@ def _xg_power_report(bdf):
 
 
 def _support_report():
-    _sh(["/usr/local/sbin/egpu-snapshot", "report"], 60)   # the state right now, as the newest snapshot below
+    _sh([f"{SBIN}/egpu-snapshot", "report"], 60)   # the state right now, as the newest snapshot below
     bdf = _gpu_bdf(); osr = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', _read("/etc/os-release"), re.M))
     lines = ["EGPU Buddy support report", "",
              "## Versions",
@@ -1563,8 +1581,8 @@ def _support_report():
         er = _sh(["journalctl", "-b", f"-{n}", "-p", "3", "-o", "short-iso", "--no-pager"], 15)[1].splitlines()
         end = _sh(["journalctl", "-b", f"-{n}", "-n", "25", "-o", "short-iso", "--no-pager"], 15)[1].splitlines()
         lines += ["", f"## Boot -{n}: errors (last 40 of {len(er)}) and its last 25 lines"] + [l[:300] for l in er[-40:]] + ["--- end of that boot:"] + [l[:300] for l in end]
-    if shutil.which("steamos-readonly") and os.path.exists("/usr/local/sbin/egpu-kernel-cmdline"):   # SteamOS: why parameters stay inactive
-        lines += ["", "## Boot configuration (SteamOS)"] + _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--diagnose"], 90)[1].splitlines()[:30]
+    if shutil.which("steamos-readonly") and os.path.exists(f"{SBIN}/egpu-kernel-cmdline"):   # SteamOS: why parameters stay inactive
+        lines += ["", "## Boot configuration (SteamOS)"] + _sh([f"{SBIN}/egpu-kernel-cmdline", "--diagnose"], 90)[1].splitlines()[:30]
     lines += ["", "## Screens", f"Game Mode output: {_gamescope_env('OUTPUT_CONNECTOR') or '(not running)'}",
               f"chosen game screen: {_read(GAME_SCREEN) or 'automatic'}"]
     for c in sorted(glob.glob("/sys/class/drm/card*-*")):
@@ -1665,8 +1683,8 @@ def _support_report():
             try: when = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.lstat(x).st_mtime))
             except OSError: when = "?"
             lines.append(f"extension {x} (changed {when}){' · BRINGS ITS OWN usr/local' if own else ''}")
-        lines += ["", "## Bazzite NVIDIA driver"] + (_sh(["/usr/local/sbin/egpu-bazzite-driver", "--status"], 20)[1].splitlines()
-                                                   if os.path.exists("/usr/local/sbin/egpu-bazzite-driver") else ["(not installed)"])
+        lines += ["", "## Bazzite NVIDIA driver"] + (_sh([f"{SBIN}/egpu-bazzite-driver", "--status"], 20)[1].splitlines()
+                                                   if os.path.exists(f"{SBIN}/egpu-bazzite-driver") else ["(not installed)"])
         blog = _read("/var/log/egpu-bazzite-driver.log").splitlines()
         # our own decisions only (dated lines): a build's container output fills the tail below and pushed them out
         lines += ["", "## Bazzite: driver and update check decisions (last 60)"] + \
@@ -1809,7 +1827,7 @@ def _support_report():
     # the attach, Game Mode switch/detach and driver trial logs: the journal tail alone was all NVRM flood after a GPU hang
     # ROG Ally / XG Mobile: the last 40 lines held only the newest attach, so an earlier failed one in the same session was
     # cut off (ROG Xbox Ally X report on 0.7.192: why the first attach chose the handheld screen was not in the report)
-    xa = os.path.exists("/var/lib/nvegpu/xg-mobile-seen") or _sh(["/usr/local/sbin/egpu-detect", "--device"], 5)[1].strip() == "rog-ally"
+    xa = os.path.exists("/var/lib/nvegpu/xg-mobile-seen") or _sh([f"{SBIN}/egpu-detect", "--device"], 5)[1].strip() == "rog-ally"
     for title, path, n in (("Attach log", "/var/log/egpu-hotplug-mount.log", 200 if xa else 40), ("Game Mode switch / detach log", "/var/log/egpu-gamemode.log", 25),
                            ("Safe Detach status", "/run/nvegpu/gm-status.json", 2), ("Safe Detach teardown (last run)", "/run/nvegpu/gm-helper.log", 30),
                            ("Safe Detach: what held the GPU", "/run/nvegpu/gm-holders.log", 15),
@@ -1852,7 +1870,7 @@ def _support_report():
                 lines.append(f"  {when(h.get('t'))} {h.get('by')}: {h.get('version')} class {h.get('class')} - " + " ".join(f"{k}={v}" for k, v in (h.get("methods") or {}).items()))
     # Advanced Tinkering > Performance Lab: every kept recording with its measured diagnosis (NVIDIA installs only)
     if _installed_vendor() != "amd":
-        _, out, _ = _sh(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()], "/usr/local/sbin/egpu-nv-lab", "status"], 20)
+        _, out, _ = _sh(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()], f"{SBIN}/egpu-nv-lab", "status"], 20)
         try: runs = (json.loads(out).get("perf") or {}).get("runs") or []
         except ValueError: runs = []
         if runs:
@@ -1963,7 +1981,7 @@ def _support_report():
                       ["    " + l[:200] for l in head + vis + ["--- the hung work ---"] + key[:220]]
             # Is the card using the power it may use? Its limits as amdgpu reports them now, and the peak of the flight
             # recorder's samples while it was 90 %+ busy (RX 9070 XT owner: "it only does 100 W in games", 0.7.212)
-            eb = (_sh(["/usr/local/sbin/egpu-detect"], 5)[1].split() or [""])[0]
+            eb = (_sh([f"{SBIN}/egpu-detect"], 5)[1].split() or [""])[0]
             dv = f"/sys/bus/pci/devices/{eb}"
             hw = (glob.glob(f"{dv}/hwmon/hwmon*") or [""])[0]
             if eb and hw:
@@ -2240,7 +2258,6 @@ def _other_mods():
     return out
 
 
-MODMANIAC = "/usr/local/sbin/egpu-mod-maniac"
 # Decky plugins by what they do, for the Mod Maniac recommendations. Only kinds whose effect is known: a name that matches
 # nothing gets the general line. (pattern on the plugin's name, kind, what to try)
 _MOD_KINDS = (
@@ -2502,7 +2519,7 @@ def _share_file(path, minutes=10):
 def _lab_watch_default():
     """Setup's Beta driver line (NVIDIA installs): the Driver Lab's release watch is on unless the user turned it off, so a
     new NVIDIA release is found and EGPU Buddy's patches are tried on it by themselves (never installed). First check now."""
-    if _installed_vendor() != "nvidia" or not os.path.exists("/usr/local/sbin/egpu-driver-lab"): return
+    if _installed_vendor() != "nvidia" or not os.path.exists(f"{SBIN}/egpu-driver-lab"): return
     try: dl = json.loads(_read(f"{USER_HOME}/.local/state/egpu-buddy/driver-lab.json") or "{}")
     except ValueError: dl = {}
     u = ["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()]]
@@ -2514,7 +2531,7 @@ def _lab_watch_default():
             d["lab_checked_for"] = ver; _save_settings(d)
             _sh(u + ["systemctl", "--user", "start", "--no-block", "egpu-driver-lab-watch.service"], 15)
         return
-    _sh(u + ["/usr/local/sbin/egpu-driver-lab", "watch", "on"], 30)
+    _sh(u + [f"{SBIN}/egpu-driver-lab", "watch", "on"], 30)
     _sh(u + ["systemctl", "--user", "start", "--no-block", "egpu-driver-lab-watch.service"], 15)
     decky.logger.info("Driver Lab: release watch on by default (off in NVIDIA settings > Advanced Tinkering); first check started")
 
@@ -2641,7 +2658,7 @@ class Plugin:
         if not ok: return {"ok": False, "message": "That version is not in the list."}
         if _game_running(): return {"ok": False, "message": "Close the running game first."}
         if _operation_in_progress(): return {"ok": False, "message": "Another operation is running; try again when it is done."}
-        _spawn_root_job("version", ["/usr/local/sbin/egpu-buddy-update", version])
+        _spawn_root_job("version", [f"{SBIN}/egpu-buddy-update", version])
         return {"ok": True, "message": f"Installing {version}. The plugin reloads when it is done (a minute or two)."}
 
     async def check_update(self, install: bool = False):
@@ -2654,7 +2671,7 @@ class Plugin:
                 tail = "".join(f.readlines()[-6:])
         except OSError:
             pass
-        rc, out, _ = _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--check"], 5) if os.path.exists("/usr/local/sbin/egpu-kernel-cmdline") else (0, "", "")
+        rc, out, _ = _sh([f"{SBIN}/egpu-kernel-cmdline", "--check"], 5) if os.path.exists(f"{SBIN}/egpu-kernel-cmdline") else (0, "", "")
         # A reboot is needed for exactly one reason: the RUNNING kernel is missing parameters this
         # software needs. Everything else an install does takes effect immediately — the driver
         # extension merges live, the units start, the session picks its pieces up on the next Game
@@ -2665,7 +2682,7 @@ class Plugin:
         return {"gm_restart": bool(_setup.get("gm_restart")), "installed_version": _read(VERSION_FILE), "payload_version": PAYLOAD_VERSION, "needs_reboot": needs_reboot,
                 "unsupported": _unsupported(), "untested": _untested(), "accepted_untested": _accepted(),
                 "cmdline_missing": out.replace("missing kernel parameters: ", "") if rc != 0 else "",
-                "cmdline_pending": rc != 0 and _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--pending"], 5)[0] == 0,
+                "cmdline_pending": rc != 0 and _sh([f"{SBIN}/egpu-kernel-cmdline", "--pending"], 5)[0] == 0,
                 "kernel_choices": _kernel_choices(),
                 "helpers_present": os.path.exists(PRIV) and (_track() or os.path.exists(DETACH)),   # NV GPU Buddy has no detach
                 "busy": _setup["busy"], "step": _setup["step"], "rc": _setup["rc"], "progress": _setup["progress"],
@@ -2676,10 +2693,43 @@ class Plugin:
                 "can_build_driver": bool(shutil.which("pacman")), "slow_build": bool(shutil.which("steamos-readonly")) and _installed_vendor() != "amd", "log": tail,
                 "gamescope_carrying": _gamescope_carrying()}
 
+    async def get_legacy_files(self):
+        return await asyncio.to_thread(_legacy_files)
+
+    async def legacy_action(self, action, token):
+        if _operation_in_progress():
+            return {"ok": False, "message": "Finish the game or Buddy operation first."}
+        report = _legacy_files()
+        if not report or token != report["token"]:
+            return {"ok": False, "message": "Old files changed. Check Setup & updates again."}
+        if action == "keep":
+            with open("/etc/nv-egpu-buddy/legacy-kept", "a"):
+                pass
+            return {"ok": True, "message": "Old files kept. You can remove them later."}
+        if action != "remove" or not report["count"]:
+            return {"ok": False, "message": "No verified files selected."}
+        _setup["busy"] = True
+        try:
+            cmd = ["/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe",
+                   "--unit=egpu-legacy-cleanup", f"{SBIN}/egpu-legacy-cleanup", "remove", token]
+            rc, out, err = await asyncio.to_thread(_sh, cmd, None)
+            return {"ok": not rc, "message": (err or "Cleanup failed.") if rc else out}
+        finally:
+            _setup["busy"] = False
+
     async def pop_notice(self):
         _decky_ui["seen"] = time.time()   # the plugin's UI polls this every 5 s from the moment Decky loads it
         d = _settings(); text = d.pop("notice", "")
         if text: _save_settings(d); return text
+        if (PREFIX == "/opt/egpu-buddy" and not _decky_ui.get("legacy_checked") and not _setup["busy"]
+                and not _track() and os.path.isfile(f"{SBIN}/egpu-legacy-cleanup") and _gamescope_running()):
+            _decky_ui["legacy_checked"] = True
+            if not os.path.exists("/etc/nv-egpu-buddy/legacy-notified"):
+                report = await asyncio.to_thread(_legacy_files)
+                if report and not report["kept"] and report["count"]:
+                    with open("/etc/nv-egpu-buddy/legacy-notified", "a"):
+                        pass
+                    return "Old Buddy files found in /usr/local. Review them in Setup & updates."
         eac = _eac_evidence()
         key = (_read("/proc/sys/kernel/random/boot_id").strip() if eac and eac[0].startswith("running kernel") else "") + "|".join(eac)
         if eac and d.get("eac_warned") != key:   # once per new finding (and once per boot of the EAC kernel)
@@ -2714,12 +2764,12 @@ class Plugin:
         if _setup["busy"]: return {"ok": False, "message": "An install is running."}
         args = [("+" if on else "-") + str(k) for k, on in choices.items()]
         if not args or not _kernel_choices(): return {"ok": False, "message": "Nothing to change."}
-        rc, out, err = await asyncio.get_event_loop().run_in_executor(None, lambda: _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--choose", *args], 300))
+        rc, out, err = await asyncio.get_event_loop().run_in_executor(None, lambda: _sh([f"{SBIN}/egpu-kernel-cmdline", "--choose", *args], 300))
         _sh(["logger", "-t", "egpu-buddy", f"startup settings chosen: {' '.join(args)[:300]} (rc {rc})"], 3)
         return {"ok": rc == 0, "message": "Saved. Active after a restart." if rc == 0 else (out or err).strip()[-300:]}
 
     async def apply_kernel_cmdline(self):
-        rc, out, err = _sh(["/usr/local/sbin/egpu-kernel-cmdline", "--apply"], 120)
+        rc, out, err = _sh([f"{SBIN}/egpu-kernel-cmdline", "--apply"], 120)
         return {"ok": rc == 0, "message": (out or err)[-300:]}
 
     async def restart_gamemode(self):
@@ -2858,11 +2908,11 @@ class Plugin:
         return {"ok": True, "message": f"{connector}: {what}. Used the next time Game Mode or the desktop starts on this screen."}
 
     async def get_screens(self):
-        rc, out, _ = _sh(["/usr/local/sbin/egpu-screen", "list"], 20)
+        rc, out, _ = _sh([f"{SBIN}/egpu-screen", "list"], 20)
         return [json.loads(l) for l in out.splitlines() if l.startswith("{")]
 
     async def wake_screens(self):
-        rc, out, err = _sh(["/usr/local/sbin/egpu-screen", "wake", "--input"], 20)
+        rc, out, err = _sh([f"{SBIN}/egpu-screen", "wake", "--input"], 20)
         return {"ok": rc == 0, "message": out.replace("\n", "; ") or err or "No external screens connected."}
 
     # Extras > TV control tricks (off by default): a TV paired over the network is woken and switched to our HDMI
@@ -3035,7 +3085,7 @@ class Plugin:
     # TV controls (volume / mute) and "Turn the TV off at Safe Detach": opt-in, off by default; egpu-screen does the work
     # (the eGPU's CEC adapter through SteamOS's cecd, else a paired LG TV over the network)
     async def get_tv_remote(self):
-        out = await asyncio.get_running_loop().run_in_executor(None, lambda: _sh(["/usr/local/sbin/egpu-screen", "tvremote"], 20)[1])
+        out = await asyncio.get_running_loop().run_in_executor(None, lambda: _sh([f"{SBIN}/egpu-screen", "tvremote"], 20)[1])
         try:
             return json.loads(out)
         except ValueError:
@@ -3044,7 +3094,7 @@ class Plugin:
     async def set_tv_option(self, name: str, enabled: bool):
         if name not in ("cec_remote", "off_at_detach", "nvidia_dp_cec", "no_wake_tv", "no_tv_sleep", "off_at_poweroff", "stream_no_wake"):
             return {"ok": False, "message": "Unknown option."}
-        _sh(["/usr/local/sbin/egpu-screen", "tvset", name, "on" if enabled else "off"], 10)
+        _sh([f"{SBIN}/egpu-screen", "tvset", name, "on" if enabled else "off"], 10)
         if name == "nvidia_dp_cec":
             return {"ok": True, "message": "Saved: it takes effect the next time the eGPU is plugged in (or after a restart)."}
         return {"ok": True, "message": ("On." if enabled else "Off.")}
@@ -3067,15 +3117,15 @@ class Plugin:
         return {"available": found or on, "enabled": on}
 
     async def set_legion_pad(self, enabled: bool):
-        rc, out, err = _sh(["/usr/local/sbin/nv-egpu-buddy-privileged", "legionpad", "on" if enabled else "off"], 20)
+        rc, out, err = _sh([f"{SBIN}/nv-egpu-buddy-privileged", "legionpad", "on" if enabled else "off"], 20)
         return {"ok": rc == 0, "message": ("On: in Game Mode the controller's right touchpad moves the pointer." if enabled else "Off: Steam handles the controller touchpad again.") if rc == 0 else (out or err)}
 
     async def set_touchpad_option(self, key: str, value: str):
-        rc, out, err = _sh(["/usr/local/sbin/nv-egpu-buddy-privileged", "touchpad", key, value], 20)
+        rc, out, err = _sh([f"{SBIN}/nv-egpu-buddy-privileged", "touchpad", key, value], 20)
         return {"ok": rc == 0, "message": "Saved." if rc == 0 else (out or err)}
 
     async def set_touchpad(self, enabled: bool):
-        rc, out, err = _sh(["/usr/local/sbin/nv-egpu-buddy-privileged", "touchpad", "on" if enabled else "off"], 20)
+        rc, out, err = _sh([f"{SBIN}/nv-egpu-buddy-privileged", "touchpad", "on" if enabled else "off"], 20)
         return {"ok": rc == 0, "message": ("On: while the handheld screen is off and another screen is in use, the touchscreen works as a touchpad." if enabled else "Off: the touchscreen is a touchscreen again.") if rc == 0 else (out or err)}
 
     async def get_vram_patch(self):
@@ -3108,25 +3158,25 @@ class Plugin:
         v = await self.get_vram_patch()
         if v["installed"] and v["driver"] and not v["version_ok"]:
             return {"ok": False, "message": f"Update the driver to {v['driver']} first (Setup & updates > NVIDIA driver); this machine runs {v['installed']}."}
-        rc, out = _sh(["/usr/local/sbin/nv-egpu-buddy-privileged", "rebuild-driver"], 20)[:2]
+        rc, out = _sh([f"{SBIN}/nv-egpu-buddy-privileged", "rebuild-driver"], 20)[:2]
         return {"ok": rc == 0, "message": "Rebuilding the patched NVIDIA driver with your choices (10-20 minutes, keep the charger in). It is used the next time the eGPU is plugged in, or after a restart." if rc == 0 else (out or "Could not start the rebuild.")}
 
     async def tv_key(self, key: str):
         if key not in ("up", "down", "mute", "on", "off", "input"):
             return {"ok": False, "message": "Unknown key."}
-        out = await asyncio.get_running_loop().run_in_executor(None, lambda: _sh(["/usr/local/sbin/egpu-screen", "tvkey", key], 25)[1].strip())
+        out = await asyncio.get_running_loop().run_in_executor(None, lambda: _sh([f"{SBIN}/egpu-screen", "tvkey", key], 25)[1].strip())
         return {"ok": out.startswith("ok"), "message": out or "No answer."}
 
     async def pair_tv(self):
         def work():
-            ips = _sh(["/usr/local/sbin/egpu-screen", "find"], 20)[1].split()
+            ips = _sh([f"{SBIN}/egpu-screen", "find"], 20)[1].split()
             hdmi = [d["name"] for d in _displays(_gpu_bdf() or "") if d["name"].startswith("HDMI")] if _gpu_bdf() else []
             if not ips:
                 return "No LG TV found on the network. Turn the TV on, on the same network as this device."
             if len(hdmi) != 1:
                 return "Connect the TV to the eGPU's HDMI port first." if not hdmi else "More than one HDMI screen: unplug the others while pairing."
             # ponytail: first TV found; a picker when someone has two LG TVs on the network
-            return _sh(["/usr/local/sbin/egpu-screen", "pair", ips[0], hdmi[0]], 80)[1] or "No answer from the TV."
+            return _sh([f"{SBIN}/egpu-screen", "pair", ips[0], hdmi[0]], 80)[1] or "No answer from the TV."
         msg = await asyncio.get_running_loop().run_in_executor(None, work)
         return {"ok": msg.startswith("paired"), "message": msg}
 
@@ -3147,7 +3197,7 @@ class Plugin:
         cur = _gamescope_env("OUTPUT_CONNECTOR").split(",")[0]
         for c in new:
             # a TV that is on another input is not being looked at: don't offer it
-            if c != cur and _sh(["/usr/local/sbin/egpu-screen", "state", c], 15)[1] != "other-input":
+            if c != cur and _sh([f"{SBIN}/egpu-screen", "state", c], 15)[1] != "other-input":
                 return {"connector": c, "name": now[c]["model"] or c, "detail": now[c]["detail"], "game": _game_running(),
                         "handheld": bool(now[c].get("handheld")), "xr": bool(now[c].get("xr")), "brand": now[c].get("brand", "")}
         return {}
@@ -3257,7 +3307,7 @@ class Plugin:
         d = _settings(); d["atlas8_fix_dismissed"] = 1; _save_settings(d)
         if not on:
             return {"ok": True}
-        rc, out, err = _sh(["/usr/local/sbin/egpu-atlas8-inputplumber", "on"], 60)
+        rc, out, err = _sh([f"{SBIN}/egpu-atlas8-inputplumber", "on"], 60)
         return {"ok": rc == 0, "message": (out or err).splitlines()[-1] if (out or err) else ""}
 
     async def get_handheld_art(self):
@@ -3282,7 +3332,7 @@ class Plugin:
     async def get_nv_lab(self):
         """NVIDIA settings > Advanced Tinkering: read-only report + lab switches (egpu-nv-lab, run as the user)."""
         if _installed_vendor() == "amd": return {"master": False, "report": [], "labs": [], "planned": []}
-        _, out, _ = _sh(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()], "/usr/local/sbin/egpu-nv-lab", "status"], 20)
+        _, out, _ = _sh(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()], f"{SBIN}/egpu-nv-lab", "status"], 20)
         try: return json.loads(out)
         except ValueError: return {"master": False, "report": ["Advanced Tinkering is not installed yet (update EGPU Buddy)"], "labs": [], "planned": []}
 
@@ -3296,7 +3346,7 @@ class Plugin:
              (a[:1] == ["driver"] and (a[1:] in (["versions"], ["status"], ["discard"], ["proof"], ["watch", "on"], ["watch", "off"]) or
               (len(a) in (3, 4) and a[1] == "check" and re.fullmatch(r"\d+\.\d+(\.\d+)?", a[2]) and a[3:] in ([], ["--build"]))))
         if not ok: return {"ok": False, "message": "Unknown action."}
-        tool = "/usr/local/sbin/egpu-driver-lab" if a[0] == "driver" else "/usr/local/sbin/egpu-nv-lab"
+        tool = f"{SBIN}/egpu-driver-lab" if a[0] == "driver" else f"{SBIN}/egpu-nv-lab"
         rc, out, err = _sh(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()], tool, *(a[1:] if a[0] == "driver" else a)], 60)
         try: return {"ok": rc == 0, "data": json.loads(out)}
         except ValueError: return {"ok": rc == 0, "message": (out or err).strip()}
@@ -3305,7 +3355,7 @@ class Plugin:
         if _installed_vendor() == "amd": return {"ok": False, "message": "Not on an AMD / Intel install."}
         if key != "master" and not re.fullmatch(r"[a-z_]+", key or ""): return {"ok": False, "message": "Unknown switch."}
         args = ["master", "on" if on else "off"] if key == "master" else ["set", key, "on" if on else "off"]
-        rc, out, err = _sh(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()], "/usr/local/sbin/egpu-nv-lab", *args], 20)
+        rc, out, err = _sh(["runuser", "-u", USER, "--", "env", *[f"{k}={v}" for k, v in RUNENV.items()], f"{SBIN}/egpu-nv-lab", *args], 20)
         return {"ok": rc == 0, "message": (out or err).strip()}
 
     async def set_nvidia_settings(self, settings: dict):
@@ -3492,10 +3542,10 @@ class Plugin:
             return {"ok": False, "message": "Close the running game first: switching screens restarts Game Mode."}
         os.makedirs(os.path.dirname(GAME_SCREEN), exist_ok=True)
         open(GAME_SCREEN, "w").write(connector + "\n")
-        subprocess.run(["/usr/local/sbin/egpu-pick-fix", "save"], capture_output=True, timeout=10)   # follows a renamed connector
+        subprocess.run([f"{SBIN}/egpu-pick-fix", "save"], capture_output=True, timeout=10)   # follows a renamed connector
         # once Game Mode is up there, ask the screen to turn on and select our input (HDMI-CEC / DDC/CI, where the
         # connection carries them; a screen that answers neither is simply left as it is)
-        _spawn_root_job("switch", ["/bin/bash", "-c", SWITCH if connector.startswith("eDP") else f'{SWITCH}; /usr/local/sbin/egpu-screen wake --input {connector}'])
+        _spawn_root_job("switch", ["/bin/bash", "-c", SWITCH if connector.startswith("eDP") else f'{SWITCH}; {SBIN}/egpu-screen wake --input {connector}'])
         return {"ok": True, "message": f"Moving Game Mode to {connector}: the screen goes dark for a few seconds."}
 
     # Settings > Performance boost (M3), opt-in, off by default: with no monitor on the eGPU, Game Mode renders on the
@@ -3542,10 +3592,10 @@ class Plugin:
         if _game_running() and not force:
             return {"ok": False, "message": "Close the running game first, then Attach."}
         if os.path.exists(FLOOD_LOCKOUT):   # left over from a version that paused attach after a hardware reset
-            _sh(["/usr/local/sbin/egpu-rearm"], 10)
+            _sh([f"{SBIN}/egpu-rearm"], 10)
         if _gpu_bdf() and not os.path.exists("/sys/module/nvidia_drm"):
             # on the bus but never brought up (lockout, or an attach that stopped early): the full attach, not just a session switch
-            _spawn_root_job("attach", ["/usr/local/sbin/egpu-hotplug-mount.sh", "--manual"])
+            _spawn_root_job("attach", [f"{SBIN}/egpu-hotplug-mount.sh", "--manual"])
             return {"ok": True, "message": "Attaching: driver load, then Game Mode restarts on the eGPU display (about 30 seconds). Reopen this menu afterwards."}
         gen = None if _gpu_bdf() or _installed_vendor() != "amd" else _generic_egpu()   # AMD path: the AMD / Intel install only
         if _gpu_bdf() or gen:
@@ -3697,7 +3747,7 @@ class Plugin:
         if _xgm_state().get("intro_seen_plugin"):
             return ""
         try:
-            return "data:image/webp;base64," + base64.b64encode(open("/usr/local/share/egpu-buddy/xgm-intro.webp", "rb").read()).decode()
+            return "data:image/webp;base64," + base64.b64encode(open(f"{PREFIX}/share/egpu-buddy/xgm-intro.webp", "rb").read()).decode()
         except OSError:
             return ""
 

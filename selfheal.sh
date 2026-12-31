@@ -14,6 +14,7 @@ SLOG=/var/log/egpu-buddy-selfheal.log
 echo "=== $(date '+%F %T') self-heal (payload $VER, kernel $(uname -r)) ===" >> "$SLOG"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 ro=$(command -v steamos-readonly || true)
+. "$HERE/packaging/buddy-paths.sh"
 # Older plugin versions kept their update backup INSIDE homebrew/plugins; Decky loads every folder there as a plugin and ran
 # the backup (= the old version) instead of the updated one. Remove such copies at every boot and reload Decky if any existed.
 UH=$(getent passwd "$USER_NAME" | cut -d: -f6); stray=0
@@ -23,16 +24,15 @@ for d in "$UH"/homebrew/plugins/EGPU-Buddy.bak*; do [ -d "$d" ] && { rm -rf "$d"
 # too, but an install from before it existed only gets the unit from the repair below, which needs /usr/local writable)
 [ -f "$HERE/usrlocal-keep.sh" ] && bash "$HERE/usrlocal-keep.sh"
 need=0
-[ -x /usr/local/sbin/nv-egpu-buddy-privileged ] && [ -x /usr/local/sbin/egpu-hotplug-mount.sh ] || need=1
+[ -x $BUDDY_PREFIX/sbin/nv-egpu-buddy-privileged ] && [ -x $BUDDY_PREFIX/sbin/egpu-hotplug-mount.sh ] || need=1
 [ "$(cat /etc/nv-egpu-buddy/version 2>/dev/null)" = "$VER" ] || need=1
 [ "${SELFHEAL_FORCE:-0}" = 1 ] && need=1
 if [ $need = 1 ]; then
   # This is also how a STAGED update lands: the plugin unpacks a newer payload here when the eGPU
-  # was in use and /usr/local could not be written, and the versions then differ at the next boot.
+  # was in use and the driver extension could not be replaced.
   # Nothing is displaying yet at this point, so there is no session to disturb and nothing to unplug.
   log "root integration missing or outdated (have '$(cat /etc/nv-egpu-buddy/version 2>/dev/null)', payload $VER): installing"
-  [ -n "$ro" ] && $ro disable >/dev/null 2>&1
-  if command -v pacman >/dev/null 2>&1 && [ -d "$HERE/pkgcache" ]; then
+  if [ -z "$ro" ] && command -v pacman >/dev/null 2>&1 && [ -d "$HERE/pkgcache" ]; then
     for p in "$HERE"/pkgcache/*.pkg.tar.*; do [ -f "$p" ] || continue
       n=$(basename "$p" | sed -E 's/-[^-]+-[^-]+-[^-]+\.pkg\.tar\..*$//'); pacman -Q "$n" >/dev/null 2>&1 || { log "restoring package $n"; pacman -U --noconfirm --ask 4 "$p" >/dev/null 2>&1 || log "failed: $n"; }
     done
@@ -52,7 +52,6 @@ if [ $need = 1 ]; then
     done
     log "Bazzite: /usr/local no longer leads to /var/usrlocal (it is $(readlink -f /usr/local)), so EGPU Buddy's programs cannot be found or reinstalled.${hide:+ System extension(s) that bring their own usr/local:$hide.} Remove that extension (or ask its maker to leave usr/local out), then restart."
   fi
-  [ -n "$ro" ] && $ro enable >/dev/null 2>&1
 fi
 # SteamOS: the driver is a system extension on /home (the 5 GB system partition cannot hold it). Re-activate it now;
 # when the OS update brought a new kernel, rebuild the modules for it in the background (needs the network, minutes).
@@ -77,7 +76,7 @@ if [ -n "$ro" ] && [ -x "$SX" ] && compgen -G "/home/.egpu-buddy*" >/dev/null; t
        # then, and the user should not have to unplug and replug to finish what is now possible. \
        if modinfo -n nvidia >/dev/null 2>&1 && lspci -Dn 2>/dev/null | grep -qE '0300: 10de:'; then \
          echo 'driver build finished with an eGPU connected: attaching' >>$SLOG; \
-         /usr/local/sbin/egpu-hotplug-mount.sh >>$SLOG 2>&1; fi" \
+         $BUDDY_PREFIX/sbin/egpu-hotplug-mount.sh >>$SLOG 2>&1; fi" \
       || log "could not start the background rebuild"
   fi
 fi
@@ -85,19 +84,17 @@ fi
 # Never on the AMD / Intel install: it has no NVIDIA driver to restore, and every boot tried to build one - its download of
 # dkms / lld ran before the network was up and filled this log with "Could not resolve host" (Legion Go 1 + RX 9070, CachyOS)
 if [ -z "$ro" ] && [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" != amd ] && command -v pacman >/dev/null 2>&1 && ! pacman -Q nvidia-open-egpu-dkms >/dev/null 2>&1 && [ -x "$DRVDIR/install-patched-nvidia.sh" ] && [ -f "/usr/lib/modules/$(uname -r)/build/Makefile" ]; then
-  log "patched driver package missing: rebuilding from the payload"; [ -n "$ro" ] && $ro disable >/dev/null 2>&1
+  log "patched driver package missing: rebuilding from the payload"
   EGPU_TARGET_USER=$USER_NAME bash "$DRVDIR/install-patched-nvidia.sh" >>$SLOG 2>&1 && log "driver package rebuilt" || log "driver rebuild failed (see $SLOG)"
-  [ -n "$ro" ] && $ro enable >/dev/null 2>&1
 fi
 # kernel modules for the running kernel: DKMS rebuild if possible, else the cached modules of this exact kernel
 K=$(uname -r)
 if [ -z "$ro" ] && [ ! -x /usr/local/sbin/egpu-bazzite-driver ] && [ "$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)" != amd ] && { ! modinfo -n nvidia >/dev/null 2>&1 || [ ! -f "/usr/lib/modules/$K/updates/dkms/nvidia.ko.zst" ]; }; then   # not on SteamOS/Bazzite: their extension carries the modules
   if command -v dkms >/dev/null 2>&1 && [ -f "/usr/lib/modules/$K/build/Makefile" ]; then
-    log "no patched modules for $K: dkms autoinstall"; [ -n "$ro" ] && $ro disable >/dev/null 2>&1; dkms autoinstall -k "$K" >/dev/null 2>&1 && log "dkms built for $K" || log "dkms build failed for $K"; [ -n "$ro" ] && $ro enable >/dev/null 2>&1
+    log "no patched modules for $K: dkms autoinstall"; dkms autoinstall -k "$K" >/dev/null 2>&1 && log "dkms built for $K" || log "dkms build failed for $K"
   elif [ -d "$HERE/modcache/$K" ]; then
-    log "no headers for $K: restoring cached modules"; [ -n "$ro" ] && $ro disable >/dev/null 2>&1
+    log "no headers for $K: restoring cached modules"
     mkdir -p "/usr/lib/modules/$K/updates/dkms" && cp -a "$HERE/modcache/$K"/nvidia*.ko* "/usr/lib/modules/$K/updates/dkms/" && depmod -a "$K" && log "modules restored for $K"
-    [ -n "$ro" ] && $ro enable >/dev/null 2>&1
   else
     log "no patched NVIDIA modules for kernel $K and no way to build or restore them; the eGPU will not attach on this kernel"
   fi
@@ -106,7 +103,7 @@ fi
 # kept crashing on this OS build, rebuild it in the background: egpu-gamescope-repair decides, builds at most once per OS
 # build, and reloads Game Mode onto it when no game is running. Never in the boot path: the build takes 10-15 minutes.
 # (Bazzite too: there it is rebuilt in a Fedora container after a Bazzite update it no longer fits)
-if { [ -n "$ro" ] || grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; } && [ -x /usr/local/sbin/egpu-gamescope-repair ] && /usr/local/sbin/egpu-gamescope-repair --needed >>$SLOG 2>&1; then
+if { [ -n "$ro" ] || grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; } && [ -x $BUDDY_PREFIX/sbin/egpu-gamescope-repair ] && $BUDDY_PREFIX/sbin/egpu-gamescope-repair --needed >>$SLOG 2>&1; then
   systemctl start --no-block egpu-buddy-gamescope-repair.service >/dev/null 2>&1 && log "GBM-scanout gamescope needs a rebuild for this OS: started in the background"
 fi
 # Bazzite, switched to the AMD / Intel install: the old NVIDIA driver files, deleted once nothing has them merged
@@ -122,15 +119,15 @@ fi
   --property=Wants=network-online.target --property=After=network-online.target \
   /usr/local/sbin/egpu-bazzite-driver --boot >/dev/null 2>&1 && log "bazzite driver: boot check started in the background"; }
 # kernel parameters (bootloader config may have been regenerated)
-/usr/local/sbin/egpu-kernel-cmdline --repair 2>&1 | while read -r l; do log "kernel parameters: $l"; done
+$BUDDY_PREFIX/sbin/egpu-kernel-cmdline --repair 2>&1 | while read -r l; do log "kernel parameters: $l"; done
 if grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; then
   # Bazzite: rpm-ostree writes a whole new deployment and waits on its daemon (which may be busy updating at boot), so it
   # never runs in the boot path, and not at all when the parameters are already written and only wait for a reboot
-  /usr/local/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1 || /usr/local/sbin/egpu-kernel-cmdline --pending >/dev/null 2>&1 \
-    || { systemd-run --no-block --collect --quiet --unit=egpu-buddy-kargs-boot /usr/local/sbin/egpu-kernel-cmdline --apply >/dev/null 2>&1 \
+  $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1 || $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --pending >/dev/null 2>&1 \
+    || { systemd-run --no-block --collect --quiet --unit=egpu-buddy-kargs-boot $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --apply >/dev/null 2>&1 \
          && log "kernel parameters missing: being written in the background; reboot needed"; }
 elif ! /usr/local/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1; then
-  _ko=$(/usr/local/sbin/egpu-kernel-cmdline --apply 2>&1) && log "kernel parameters re-applied; reboot needed" || log "kernel parameters missing and could not be activated"
+  _ko=$($BUDDY_PREFIX/sbin/egpu-kernel-cmdline --apply 2>&1) && log "kernel parameters re-applied; reboot needed" || log "kernel parameters missing and could not be activated"
   printf '%s\n' "$_ko" | tail -6 | while read -r l; do log "kernel parameters: $l"; done
 fi
 exit 0
