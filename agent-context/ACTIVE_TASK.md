@@ -4,9 +4,11 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
-## 2026-12-31 — EGPU-DESKDETACH: desktop Safe Detach on KWin 6.8 | on master, NOT released | waiting-user (one real detach, then release OK)
+## 2026-12-31 — EGPU-DESKDETACH: desktop Safe Detach on KWin 6.8 | 0.7.330 (owner cannot test: "you will have to release without a test") | waiting for a first real detach report
 - Owner's LG2 froze at 10:27 (CachyOS, KWin 6.8.4). KWin restart raced the relogin: 11 aborts with NVIDIA EGL settings while those files were hidden; teardown then aborted (holder unproven, log was in /run); recovery KWin started nested ("WAYLAND_DISPLAY is set") = all screens dark. startplasma restoring its old environment at exit is the likely writer of both leftovers, not proven.
 - Fix: KWin >= 6.8 uses egpu-desktop-detach (session stopped, GPU removed, session started) on any login manager; older KWin keeps the handoff. Drop-in plasma-kwin_wayland.service.d/05 clears the display names for every install. No attach while that job runs (all systems). Teardown log kept in /var/log/egpu-gamemode.log on failure. "steam -shutdown" only when Steam runs. republish-display reads KWin's real socket.
+- Second change: teardown looks 10 times in 5 s for holders and retries the driver unload; the flight recorder does not read the card meanwhile (2026-12-26 shutdown teardown failed with nvidia=1 and no process). Processes with the device files open are stopped too (owner's rule), protected ones never.
+- VM proof (host root read-only + overlay, real KWin 6.8.4 + plasmalogin, bochs card as "NVIDIA"): OLD code reproduces the failure (teardown failed, desktop never back, WAYLAND_DISPLAY=wayland-0 left). NEW: normal, busy reader, stoppable holder = SAFE_COMPLETE; protected holder = DO_NOT_UNPLUG with the desktop back. Not covered: real NVIDIA driver, USB4, HDMI/DP.
 - tests/test_desktop_detach.py (8, stand-ins). Installed on the owner's PC with .bak-detach-20261231 backups. NOT run on hardware.
 
 ## 2026-12-31: PR #21 merged and widened, NOT released; PR #20 waiting

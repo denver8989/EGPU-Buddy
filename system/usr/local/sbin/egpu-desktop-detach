@@ -93,7 +93,8 @@ protected(){ local p=$1 c; [ "$p" -le 1 ] 2>/dev/null && return 0; case "$anc" i
 inuse(){ cat /sys/module/nvidia_drm/refcnt /sys/module/nvidia_uvm/refcnt 2>/dev/null | grep -qv '^0$'; }
 # no process holds the eGPU now, but the driver can stay in use a little longer while the desktop's GPU memory is freed;
 # the unload then failed straight away ("nvidia stack still loaded", Ally X on 0.7.120): wait for the users to drop to 0
-for _ in $(seq 1 20); do inuse || break; sleep 1; done
+# (not while a process still has it open: waiting cannot help then, it is stopped below; 20 s less in the dark)
+for _ in $(seq 1 20); do inuse || break; held && break; sleep 1; done
 # still in use with no process on it (Ally X on 0.7.122: nvidia_drm=2): with the session stopped the screen drops to text
 # mode and the text console takes the framebuffers, the eGPU's too. Game Mode never drops to text, so its detach is not
 # affected. Unbind the console for the removal (NVIDIA's way to unload nvidia-drm with fbdev on); bound again after it.
@@ -131,7 +132,8 @@ if inuse; then
     # it and EGPU Buddy's own tools. A service stopped here is one systemd can start again; Decky is restarted below.
     decky_was_up=0; systemctl is-active --quiet plugin_loader.service 2>/dev/null && decky_was_up=1
     for sig in TERM KILL; do
-      victims=$(holders | while read -r p _; do protected "$p" || echo "$p"; done)
+      # (with every process that has the device files open, not only those with NVIDIA's libraries)
+      victims=$({ holders; fuser $nodes 2>/dev/null | tr -s ' \n' '\n'; } | awk '$1 ~ /^[0-9]+$/ && !s[$1]++ {print $1}' | while read -r p; do protected "$p" || echo "$p"; done)
       [ -n "$victims" ] || break
       dlog "asking the processes that still hold the eGPU to quit ($sig): $(for v in $victims; do printf '%s(%s) ' $v "$(cat /proc/$v/comm 2>/dev/null)"; done)"
       kill -$sig $victims 2>/dev/null

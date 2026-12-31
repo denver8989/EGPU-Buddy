@@ -69,7 +69,9 @@ GPU=$(lspci -Dnn 2>/dev/null | awk '/\[0300\]: .*\[10de:/{print $1; exit}')
 grep -qs '"off_at_detach": true' /var/lib/nvegpu/screen-net.json && { say "TV: $(timeout 12 /usr/local/sbin/egpu-screen tvoff 2>&1 | tail -1)"; } || true
 # CEC never takes part in the removal: cecd stopped and held, the eGPU's CEC adapters idle (lifted again on exit)
 /usr/local/sbin/egpu-cec-release "$GPU" 2>&1 | while IFS= read -r l; do say "$l"; done
-trap '/usr/local/sbin/egpu-cec-release --restore >/dev/null 2>&1' EXIT
+# our own flight recorder asks the driver for numbers every 3 s; it leaves the card alone while this file exists
+mkdir -p /run/nvegpu; : > /run/nvegpu/no-gpu-poll
+trap '/usr/local/sbin/egpu-cec-release --restore >/dev/null 2>&1; rm -f /run/nvegpu/no-gpu-poll' EXIT
 HDA=${GPU%.*}.1
 
 # the authorized AORUS TB device
@@ -200,9 +202,13 @@ done
 # only nodes that exist: for a missing one fuser prints "Specified filename ... does not exist.", which was read as a holder
 # ("exist.(filename)") and aborted the detach when the driver was not loaded at all (seen on Bazzite)
 nodes=""; for n in /dev/nvidia0 /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm $(nv_drm_nodes); do [ -e "$n" ] && nodes="$nodes $n"; done
-held=""; [ -n "$nodes" ] && held=$(fuser -v $nodes 2>&1 | awk 'NR>1&&NF>=3&&!/does not exist/{print $NF"("$2")"}' | sort -u | tr '\n' ' ')
+# a short-lived reader (nvidia-smi from a monitor, the Decky plugin or this app) is not a holder: only what is still there
+# after 10 looks in 5 s stops the detach
+held=""; [ -n "$nodes" ] && for _ in 1 2 3 4 5 6 7 8 9 10; do
+  held=$(fuser -v $nodes 2>&1 | awk 'NR>1&&NF>=3&&!/does not exist/{print $NF"("$2")"}' | sort -u | tr '\n' ' '); [ -n "$held" ] || break; sleep 0.5; done
 [ -z "$held" ] || { say "      /dev/nvidia* still held by: $held -- ABORTING before removal (safe; eGPU still attached)"; restore_nv; rm -f "$DM"; exit 5; }
-modprobe -r nvidia_drm nvidia_modeset nvidia_uvm nvidia_peermem nvidia 2>/dev/null
+# same for the unload: one such reader in that instant failed a shutdown teardown (nvidia=1, no process, 2026-12-26)
+for _ in 1 2 3 4 5 6 7 8 9 10; do modprobe -r nvidia_drm nvidia_modeset nvidia_uvm nvidia_peermem nvidia 2>/dev/null; lsmod | grep -q '^nvidia' || break; sleep 0.5; done
 lsmod | grep -q '^nvidia' && { say "      nvidia stack still loaded: $(lsmod|grep '^nvidia'|awk '{print $1"="$3}'|tr '\n' ' ') -- ABORTING (safe)"; restore_nv; rm -f "$DM"; exit 5; }
 say "      nvidia stack fully unloaded"
 # The card keeps its 16GiB BAR1 request through a software remove AND through a warm reboot (nothing resets it while it

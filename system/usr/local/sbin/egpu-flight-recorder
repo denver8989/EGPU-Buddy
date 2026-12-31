@@ -107,7 +107,8 @@ while :; do
     line="$line cpu=${_mhz:-?}MHz/${_ct:-?}C apu=${_ap}W ac=${_ac} bat=${_bt:--}"
   fi
   if [ -n "$gpu" ]; then
-    smi=""; [ -e /sys/module/nvidia ] && smi=$(timeout 4 nvidia-smi -i "$gpu" --format=csv,noheader,nounits \
+    # (not while Safe Detach unloads the driver: a reader in that instant makes the unload fail)
+    smi=""; [ -e /sys/module/nvidia ] && [ ! -e /run/nvegpu/no-gpu-poll ] && smi=$(timeout 4 nvidia-smi -i "$gpu" --format=csv,noheader,nounits \
       --query-gpu=utilization.gpu,utilization.memory,clocks.gr,clocks.mem,power.draw,temperature.gpu,memory.used,pstate,pcie.link.gen.current,pcie.link.width.current 2>/dev/null | tr -d ' ')
     IFS=, read -r ug um cg cm pw tp vr ps lg lw <<< "${smi:-,,,,,,,,,}"
     ls_=$(sed 's/ PCIe//; s/ //g' "/sys/bus/pci/devices/$gpu/current_link_speed" 2>/dev/null); lw_=$(cat "/sys/bus/pci/devices/$gpu/current_link_width" 2>/dev/null)
