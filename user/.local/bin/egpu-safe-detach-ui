@@ -131,7 +131,11 @@ pgrep -x 'gamescope(-wl)?' >/dev/null 2>&1 && fail 'Desktop Safe Detach is not a
 # this is unchanged.
 # Bazzite (SDDM as well, any device): the same. Its KWin handoff ended the session, the eGPU attach then moved the new
 # desktop straight back onto the eGPU, and both screens stayed black until a hard reset (Legion Go 2 report on 0.7.175).
-if { [ "$DEVICE" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ] || grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; } && systemctl is-active --quiet sddm.service 2>/dev/null; then
+# KWin 6.8 or newer (any device, any login manager): the same. The handoff below crashed the desktop there and ended with
+# every screen dark (Legion Go 2 on CachyOS, KWin 6.8.4, 2026-12-31).
+kwin68(){ local v; v=$(timeout 5 kwin_wayland --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1 || true); [ -n "$v" ] && [ "$(printf '%s\n' 6.8 "$v" | sort -V | head -1)" = 6.8 ]; }
+if { { [ "$DEVICE" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ] || grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; } && systemctl is-active --quiet sddm.service 2>/dev/null; } ||
+   { kwin68 && systemctl is-active --quiet display-manager.service 2>/dev/null; }; then
   status PREFLIGHT_PASS 'The desktop restarts on the handheld screen without the eGPU; the screen goes dark for a moment. Do not unplug yet.'
   _dt=wayland; pgrep -U "$(id -u)" -x kwin_wayland >/dev/null 2>&1 || ! pgrep -U "$(id -u)" -x 'kwin_x11|Xorg' >/dev/null 2>&1 || _dt=x11
   sudo -n /usr/local/sbin/egpu-desktop-detach "$_dt" && exit 0

@@ -4,6 +4,11 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2026-12-31 — EGPU-DESKDETACH: desktop Safe Detach on KWin 6.8 | on master, NOT released | waiting-user (one real detach, then release OK)
+- Owner's LG2 froze at 10:27 (CachyOS, KWin 6.8.4). KWin restart raced the relogin: 11 aborts with NVIDIA EGL settings while those files were hidden; teardown then aborted (holder unproven, log was in /run); recovery KWin started nested ("WAYLAND_DISPLAY is set") = all screens dark. startplasma restoring its old environment at exit is the likely writer of both leftovers, not proven.
+- Fix: KWin >= 6.8 uses egpu-desktop-detach (session stopped, GPU removed, session started) on any login manager; older KWin keeps the handoff. Drop-in plasma-kwin_wayland.service.d/05 clears the display names for every install. No attach while that job runs (all systems). Teardown log kept in /var/log/egpu-gamemode.log on failure. "steam -shutdown" only when Steam runs. republish-display reads KWin's real socket.
+- tests/test_desktop_detach.py (8, stand-ins). Installed on the owner's PC with .bak-detach-20261231 backups. NOT run on hardware.
+
 ## 2026-12-31: PR #21 merged and widened, NOT released; PR #20 waiting
 - #21 (Game Mode restart on a monitor event, AMD / Intel): game_mode_in_place runs at any time, no sleep snapshot. Simulated; Labaman tested their own version after sleep on SteamOS. Ask them to test monitor off / on after a boot with the eGPU.
 - #20 (panel off, DP monitor standby, HDR reset, AMD / Intel): reviewed, code OK, NVIDIA identical in 48 egpu-panel cases, touchpad picture not affected. Waiting: does the gamescope teardown crash happen without it? Then merge (RELEASE-NOTES.md will conflict) and release both together (owner agreed to hold the release for this).

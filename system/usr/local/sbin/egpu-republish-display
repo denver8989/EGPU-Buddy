@@ -10,6 +10,8 @@ k=$(pgrep -U 1000 -x kwin_wayland | head -1)
 Wd=$(tr '\0' '\n' < /proc/"$k"/environ 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p' | head -1)
 [ -z "$D" ] && D=$(tr '\0' '\n' < /proc/"$k"/environ 2>/dev/null | sed -n 's/^DISPLAY=//p' | head -1)
 [ -z "$X" ] && X=$(ls -t /run/user/1000/xauth_* 2>/dev/null | head -1)
+# KWin names its own socket on its command line; it is not always wayland-0 (wayland-1 after an earlier desktop's leftovers)
+[ -z "$Wd" ] && Wd=$(tr '\0' '\n' < /proc/"$k"/cmdline 2>/dev/null | sed -n '/^--socket$/{n;p;q}')
 [ -z "$Wd" ] && Wd=wayland-0
 args=(); [ -n "$D" ] && args+=("DISPLAY=$D"); [ -n "$Wd" ] && args+=("WAYLAND_DISPLAY=$Wd"); [ -n "$X" ] && args+=("XAUTHORITY=$X")
 [ ${#args[@]} -gt 0 ] || exit 0

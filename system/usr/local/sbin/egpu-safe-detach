@@ -188,7 +188,8 @@ for h in /etc/nv-egpu-buddy/hooks.d/pre-unload/*; do [ -x "$h" ] && "$h" >/dev/n
 # The Decky backend keeps /dev/nvidia* open (it polls nvidia-smi), so the unload step below kills it. Nothing restarted it
 # and Game Mode then came up with no plugins at all (seen on a real device). Remember it here, restart it at the end.
 DECKY_WAS_UP=0; systemctl is-active plugin_loader.service >/dev/null 2>&1 && DECKY_WAS_UP=1
-runuser -u deck -- env $RUNENV systemd-run --user --collect --quiet --wait --unit=egpu-steam-shutdown-$(date +%s) /usr/bin/steam -shutdown >/dev/null 2>&1; for _ in $(seq 1 15); do pgrep -x steam >/dev/null || break; sleep 1; done
+# only a running Steam: "steam -shutdown" without one starts the whole client first (8 s, on the desktop being torn down)
+pgrep -x steam >/dev/null && runuser -u deck -- env $RUNENV systemd-run --user --collect --quiet --wait --unit=egpu-steam-shutdown-$(date +%s) /usr/bin/steam -shutdown >/dev/null 2>&1; for _ in $(seq 1 15); do pgrep -x steam >/dev/null || break; sleep 1; done
 for _ in 1 2 3; do
   held=$(fuser /dev/nvidia0 /dev/nvidiactl /dev/nvidia-modeset /dev/nvidia-uvm $(nv_drm_nodes) 2>/dev/null | tr -s ' \n' ' ')
   [ -n "$held" ] || break

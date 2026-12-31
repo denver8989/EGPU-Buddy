@@ -1,3 +1,8 @@
+Unreleased — Desktop Safe Detach on KDE Plasma 6.8
+
+- Fixed: Safe Detach on the desktop could freeze with every screen dark on KDE Plasma 6.8. The desktop now closes, the eGPU is removed, and the desktop starts again on the handheld screen. Save your work first: open programs are closed. Tested in simulation; not yet on a real device. (NVIDIA eGPUs, every system with KDE Plasma 6.8 or newer.)
+- Fixed: a desktop restart could come back with no picture because of a setting left by the previous desktop. (All eGPUs, every system.)
+
 Unreleased — Game Mode with AMD and Intel eGPUs
 
 - Fixed: waking the device, or turning the monitor off and on, could restart Game Mode when the eGPU was connected at startup. Tested on SteamOS with a Legion Go S and RX 9060 XT after sleep, with the handheld screen selected; the rest in simulation. (AMD and Intel eGPUs, every system; NVIDIA unchanged.)

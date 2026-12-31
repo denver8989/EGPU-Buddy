@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # egpu-desktop-detach — Desktop Safe Detach on a ROG Ally, or any handheld that has used an ASUS XG Mobile, under SDDM
-# (SteamOS). Called by egpu-safe-detach-ui instead of its KWin handoff; every other device keeps that handoff unchanged.
+# (SteamOS); Bazzite; and any system with KWin 6.8 or newer. Called by egpu-safe-detach-ui instead of its KWin handoff.
 #
 # Why: the handoff restarts KWin to move it off the eGPU. Under SDDM a KWin restart ends the login session, SDDM logs in
 # again, twice per detach, and the eGPU was never released: the picture showed on the TV and the handheld, then on the
@@ -11,8 +11,12 @@
 set -u; U=1000; RUNENV="XDG_RUNTIME_DIR=/run/user/$U DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$U/bus"
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 # (and Bazzite on any device: SDDM there too, the same session restart on every KWin move; Legion Go 2 report on 0.7.175)
-{ [ "$(/usr/local/sbin/egpu-detect --device 2>/dev/null)" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ] || grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; } ||
-  { echo "only for a ROG Ally / XG Mobile or Bazzite; other devices use the desktop handoff"; exit 2; }
+# (and KWin 6.8+ everywhere: it opens every GPU at start (KDE bug 521914), and the handoff's KWin restart raced the new login:
+# KWin crashed 11 times on the hidden NVIDIA files, the eGPU was not released, and the recovery left every screen dark.
+# Owner's Legion Go 2, CachyOS, 2026-12-31. Here no desktop runs while the eGPU goes.)
+SDDM_ROUTE=0; { [ "$(/usr/local/sbin/egpu-detect --device 2>/dev/null)" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ] || grep -qsiE '^(ID|NAME)="?bazzite' /etc/os-release; } && SDDM_ROUTE=1
+kwin68(){ local v; v=$(runuser -u deck -- env $RUNENV timeout 5 kwin_wayland --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1); [ -n "$v" ] && [ "$(printf '%s\n' 6.8 "$v" | sort -V | head -1)" = 6.8 ]; }
+[ "$SDDM_ROUTE" = 1 ] || kwin68 || { echo "only for a ROG Ally / XG Mobile, Bazzite or KWin 6.8+; other devices use the desktop handoff"; exit 2; }
 # stopping the session ends the caller (the desktop app runs inside it): run in our own unit
 # $1 = wayland|x11: the desktop the user is on, the one the next login keeps
 if [ "${1:-}" != --run ]; then
@@ -32,26 +36,36 @@ as_deck(){ runuser -u deck -- env $RUNENV "$@"; }
 status(){ printf '{"state":"%s","message":"%s"}\n' "$1" "$2" > $ST/gm-status.json
   [ -d /run/user/$U ] && { mkdir -p /run/user/$U/nv-egpu-buddy; cp $ST/gm-status.json /run/user/$U/nv-egpu-buddy/safe-detach-status.json; chown -R deck: /run/user/$U/nv-egpu-buddy; } 2>/dev/null; }
 DM_STOPPED=0; FBCON=""
+HANDOFF=/run/user/$U/nv-egpu-buddy/detach-handoff-active   # the monitor wake guard and display failover stand aside
+# Start the login session again. The user manager outlives it (lingering): display names left by the old desktop, failed
+# helper units and the stopped sound service would otherwise carry over into the new one.
+session_start(){ rm -f "$HANDOFF"; as_deck systemctl --user unset-environment WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY XAUTHORITY KWIN_RENDER_NODES >/dev/null 2>&1
+  as_deck systemctl --user reset-failed >/dev/null 2>&1; as_deck systemctl --user start wireplumber >/dev/null 2>&1
+  DM_STOPPED=0; systemctl start display-manager.service >/dev/null 2>&1; }
 fbcon_back(){ for v in $FBCON; do echo 1 > "$v/bind" 2>/dev/null; done; FBCON=""; }
-trap 'fbcon_back; [ "$DM_STOPPED" = 1 ] && systemctl start display-manager.service >/dev/null 2>&1' EXIT
+trap 'fbcon_back; rm -f "$HANDOFF"; [ "$DM_STOPPED" = 1 ] && session_start' EXIT
 # the desktop pin is released once the desktop is back, on success and failure alike: left behind, it sent every
 # "Return to Gaming Mode" back to the desktop until a reboot (ROG Xbox Ally X report on 0.7.120)
 unpin_when_back(){ for _ in $(seq 1 60); do pgrep -U $U -x 'kwin_wayland|kwin_x11' >/dev/null 2>&1 && break; sleep 1; done
   pgrep -U $U -x 'kwin_wayland|kwin_x11' >/dev/null 2>&1 && /usr/local/sbin/egpu-dm-session unpin >/dev/null 2>&1; }
 fail(){ log "FAILED: $1"; /usr/local/sbin/egpu-snapshot "desktop-detach-failed-rc$2" >/dev/null 2>&1; $HELPER --restore >/dev/null 2>&1
-  fbcon_back; [ "$DM_STOPPED" = 1 ] && { DM_STOPPED=0; systemctl start display-manager.service >/dev/null 2>&1; }
-  unpin_when_back; sleep 5; status DO_NOT_UNPLUG "$1"; exit "$2"; }
+  # on disk: /run is gone after a restart, and with it the reason a detach failed (2026-12-31)
+  [ -s $ST/gm-helper.log ] && sed 's/^/    /' $ST/gm-helper.log >> "$LOG"
+  fbcon_back; [ "$DM_STOPPED" = 1 ] && session_start
+  unpin_when_back; sleep 5; status DO_NOT_UNPLUG "$1"; /usr/local/sbin/egpu-notify "Do not unplug the eGPU. $1" >/dev/null 2>&1; exit "$2"; }
 
 gpu=$(lspci -Dn 2>/dev/null | awk '$2=="0300:" && $3 ~ /^10de:/{print $1; exit}')
 [ -n "$gpu" ] || { status SAFE_COMPLETE "No eGPU attached."; exit 0; }
 systemctl is-active --quiet display-manager.service || fail "The login manager is not running; nothing was changed." 3
-log "start (gpu=$gpu)"
+log "start (gpu=$gpu)"; rm -f $ST/gm-helper.log
+STEAM_WAS=0; pgrep -U $U -x steam >/dev/null 2>&1 && STEAM_WAS=1
 status DETACHING "Restarting the desktop on the handheld screen without the eGPU; the screen goes dark for a moment. Do not unplug yet."
 systemctl stop egpu-xgm-powercap 2>/dev/null   # XG Mobile power target loop: no nvidia-smi polling while the GPU is handed off
 /usr/local/sbin/egpu-dm-session pin $DESK >/dev/null 2>&1 || fail "Could not keep the next login on the desktop; nothing was changed." 4
 $HELPER --prep >/dev/null 2>&1 || fail "Could not hide the NVIDIA userspace; nothing was changed." 5
 # audio off the eGPU's HDMI first, then WirePlumber stopped (it keeps the card open): as Game Mode's Safe Detach does
 as_deck bash -c 'pactl set-default-sink "$(pactl list short sinks | awk "!/pci-0000_0[0-9a-f]_00.1/ && /alsa_output/{print \$2; exit}")" >/dev/null 2>&1; p=$(printf %s "'"${gpu%.*}"'" | tr : _); for c in $(pactl list short cards | awk -v p="$p" "index(\$2,p){print \$2}"); do pactl set-card-profile "$c" off; done; systemctl --user stop wireplumber' >/dev/null 2>&1
+mkdir -p "${HANDOFF%/*}"; chown deck: "${HANDOFF%/*}" 2>/dev/null; touch "$HANDOFF"
 DM_STOPPED=1; systemctl stop display-manager.service >/dev/null 2>&1
 # the user manager outlives the login session: let its desktop units go, then whatever still holds the eGPU (Steam, a game)
 as_deck systemctl --user stop graphical-session.target >/dev/null 2>&1
@@ -74,7 +88,7 @@ holders(){ local p
 me=$$; anc=" $me "; while [ "$me" -gt 1 ] 2>/dev/null; do me=$(awk '{print $4}' /proc/$me/stat 2>/dev/null); [ -n "$me" ] || break; anc="$anc$me "; done
 protected(){ local p=$1 c; [ "$p" -le 1 ] 2>/dev/null && return 0; case "$anc" in *" $p "*) return 0 ;; esac
   c=$(cat /proc/$p/comm 2>/dev/null); [ -n "$c" ] || return 0   # gone, or a kernel thread
-  case "$c" in systemd*|init|dbus-daemon|dbus-broker*|sddm*|polkitd|udevadm|egpu-*|nv-egpu-*|kthreadd) return 0 ;; esac
+  case "$c" in systemd*|init|dbus-daemon|dbus-broker*|sddm*|plasmalogin*|polkitd|udevadm|egpu-*|nv-egpu-*|kthreadd) return 0 ;; esac
   return 1; }
 inuse(){ cat /sys/module/nvidia_drm/refcnt /sys/module/nvidia_uvm/refcnt 2>/dev/null | grep -qv '^0$'; }
 # no process holds the eGPU now, but the driver can stay in use a little longer while the desktop's GPU memory is freed;
@@ -176,7 +190,7 @@ if ! $HELPER --teardown-only > $ST/gm-helper.log 2>&1; then
   fi
 fi
 $HELPER --restore >/dev/null 2>&1; fbcon_back
-DM_STOPPED=0; systemctl start display-manager.service >/dev/null 2>&1
+session_start
 /usr/local/sbin/egpu-panel on >/dev/null 2>&1
 log "eGPU removed with the session stopped; desktop starting again on the handheld screen"
 lspci -Dn 2>/dev/null | grep -qE '0300: 10de:' && fail "NVIDIA GPU still present after teardown. Do not unplug." 8
@@ -189,4 +203,10 @@ ext=$(for c in /sys/class/drm/card*-*; do case "${c##*/}" in *eDP*|*Writeback*) 
 [ -z "$ext" ] || { /usr/local/sbin/egpu-snapshot desktop-detach-screen-still-lit >/dev/null 2>&1; log "FAILED: external screen still lit: $ext"
   status DO_NOT_UNPLUG "Safe Detach did not finish: ${ext% } still shows a picture. Please send a support report."; exit 9; }
 /usr/local/sbin/egpu-snapshot desktop-detach-done >/dev/null 2>&1
-status SAFE_COMPLETE "The eGPU is off the PCI bus. You may unplug it (or Attach again without replugging)."; log "done"; exit 0
+# Legion Go 2: its own speaker and microphone route back (does nothing on other devices)
+as_deck /home/deck/.local/bin/egpu-post-detach-recovery recover >/dev/null 2>&1 || log "internal sound route not confirmed"
+status SAFE_COMPLETE "The eGPU is off the PCI bus. You may unplug it (or Attach again without replugging)."; /usr/local/sbin/egpu-notify "Safe to unplug the eGPU." >/dev/null 2>&1; log "done"
+# the KWin handoff brought Steam back; so does this route where it replaces it (Bazzite / Ally / XG Mobile: as before)
+# in its own unit: while this one is active, egpu-hotplug-mount does not attach
+[ "$SDDM_ROUTE" = 0 ] && [ "$STEAM_WAS" = 1 ] && as_deck systemd-run --user --collect --quiet --on-active=8 --unit="egpu-detach-steam-$(date +%s)" /home/deck/.local/bin/egpu-post-detach-recovery steam >/dev/null 2>&1
+exit 0
