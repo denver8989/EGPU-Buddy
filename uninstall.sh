@@ -168,11 +168,11 @@ fi
 if compgen -G "/home/.egpu-buddy*" >/dev/null || [ -L /etc/extensions/egpu-nvidia ] || [ -L /etc/extensions/egpu-nvidia.raw ]; then
   echo "removing the NVIDIA driver extension (SteamOS)"
   # every driver has its own base (/home/.egpu-buddy, -615, -620): each tool removes its own, then whatever is left
-  for t in "$ROOT"/packaging/nvidia-open-egpu*/install-steamos-sysext.sh; do [ -x "$t" ] && sudo bash "$t" --remove; done
+  for t in "$ROOT"/packaging/nvidia-{open-egpu,legacy}*/install-steamos-sysext.sh; do [ -x "$t" ] && sudo bash "$t" --remove; done
   sudo rm -f /etc/extensions/egpu-nvidia /etc/extensions/egpu-nvidia.raw; sudo systemd-sysext refresh >/dev/null 2>&1 || true; sudo ldconfig 2>/dev/null || true; sudo rm -rf /home/.egpu-buddy /home/.egpu-buddy-*
 fi
 # beta driver trial: its own image + build root (SteamOS, /home/.egpu-buddy-615) and its records
-sudo rm -rf /home/.egpu-buddy-615 /home/.egpu-buddy-620 /home/.egpu-buddy-[0-9]*.[0-9]* /var/lib/nvegpu/driver-trial /etc/nv-egpu-buddy/driver-dir /var/lib/nvegpu/driver-switch-615 /var/lib/nvegpu/driver-switch-615-done /var/lib/nvegpu/driver-switch-620 /var/lib/nvegpu/driver-switch-620-done /var/lib/nvegpu/driver-update-*-offered /etc/nv-egpu-buddy/vram-test-patch
+sudo rm -rf /home/.egpu-buddy-615 /home/.egpu-buddy-620 /home/.egpu-buddy-580 /var/lib/nvegpu/gtx10-seen /var/lib/nvegpu/gtx10-checked /home/.egpu-buddy-[0-9]*.[0-9]* /var/lib/nvegpu/driver-trial /etc/nv-egpu-buddy/driver-dir /var/lib/nvegpu/driver-switch-615 /var/lib/nvegpu/driver-switch-615-done /var/lib/nvegpu/driver-switch-620 /var/lib/nvegpu/driver-switch-620-done /var/lib/nvegpu/driver-update-*-offered /etc/nv-egpu-buddy/vram-test-patch
 sudo rm -f /etc/sudoers.d/steamos-egpu-buddy /etc/sudoers.d/zz-steamos-egpu-buddy
 sudo rm -f /etc/atomic-update.conf.d/egpu-buddy.conf /etc/X11/xorg.conf.d/10-egpu-buddy-builtin-gpu.conf /etc/modprobe.d/zz-nvidia-egpu-pcie-gen3.conf /etc/modprobe.d/egpu-buddy-dp-cec.conf /var/lib/nvegpu/touchpad.json /etc/modprobe.d/zz-egpu-xgm-no-nouveau.conf /var/lib/nvegpu/xg-mobile-seen
 # The install pins the NVIDIA userspace by adding it to pacman's IgnorePkg. Leaving that behind means

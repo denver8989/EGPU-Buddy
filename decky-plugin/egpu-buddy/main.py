@@ -842,6 +842,30 @@ def _ally_xgm():
     return _ALLY_XGM is True
 
 
+_fit = {"key": None, "v": ("", "")}
+def _driver_fit():
+    """Does the installed NVIDIA driver run the connected card (egpu-detect --driver-fit): (verdict, name).
+    Verdict: "" = yes, or nothing to say; needs-580 (a GTX 10 series card on the main driver), needs-main, unsupported.
+    Asked again only when the card or the installed module changes (this is polled every few seconds)."""
+    bdf = _gpu_bdf()
+    if not bdf or _track() or _installed_vendor() != "nvidia" or not os.path.exists(DETECT): return ("", "")
+    mod = _sh(["modinfo", "-n", "nvidia"], 5)[1].strip()
+    try: key = (_read(f"/sys/bus/pci/devices/{bdf}/device").strip(), mod, os.stat(mod).st_mtime)
+    except OSError: key = None   # no module installed: nothing to compare with
+    if key is None: return ("", "")
+    if _fit["key"] != key:
+        rc, out, _ = _sh([DETECT, "--driver-fit", bdf], 10)
+        v, _, name = out.strip().partition(" ")
+        if rc != 0: return ("", "")
+        _fit.update(key=key, v=(v if v in ("needs-580", "needs-main", "unsupported") else "", name))
+    return _fit["v"]
+
+
+FIT_TEXT = {"needs-580": "This {} needs the GTX 10 series driver. Setup & updates > NVIDIA driver installs it for you.",
+            "needs-main": "This card needs the main NVIDIA driver. Setup & updates > NVIDIA driver switches to it for you.",
+            "unsupported": "This NVIDIA card is not supported. EGPU Buddy runs GTX 10, GTX 16 and RTX 20 or newer cards."}
+
+
 def _trial_block():
     """Why a driver change cannot start now ('' = it can)."""
     if _trial()["running"]: return "A driver change is already running."
@@ -2728,6 +2752,12 @@ class Plugin:
                     "use your normal boot entry for the eGPU." if eac[0].startswith("running kernel") else
                     "Easy Anti-Cheat (Linux v2) was installed. EGPU Buddy is not compatible with it: EAC games will not start "
                     "with EGPU Buddy's driver and eGPU settings.")
+        # a GTX 10 series card was tried before EGPU Buddy had a driver for it (install.sh found it in the kernel log): said once;
+        # with the card connected the switch is offered instead (get_driver_trial, fit_offer)
+        g10 = _read("/var/lib/nvegpu/gtx10-seen").strip()
+        if g10 and not d.get("gtx10_told") and not _gpu_bdf() and _read("/etc/nv-egpu-buddy/driver-dir").strip() != "nvidia-legacy-580":
+            d["gtx10_told"] = 1; _save_settings(d)
+            return f"Your {g10} can be used now (testing). Connect the eGPU in Game Mode: EGPU Buddy offers to install the driver it needs."
         # Intel handheld (Claw 8 EX AI+, Predator Atlas 8, ...): once, at the first eGPU seen on the bus, until Intel hosts are confirmed
         if _INTEL_HOST and not d.get("intel_welcomed") and _egpu_on_bus():
             d["intel_welcomed"] = 1; _save_settings(d)
@@ -3592,10 +3622,12 @@ class Plugin:
             return {"ok": False, "message": "Close the running game first, then Attach."}
         if os.path.exists(FLOOD_LOCKOUT):   # left over from a version that paused attach after a hardware reset
             _sh([f"{SBIN}/egpu-rearm"], 10)
-        if _gpu_bdf() and not os.path.exists("/sys/module/nvidia_drm"):
+        if _gpu_bdf() and not os.path.exists("/sys/module/nvidia_drm") and not _driver_fit()[0]:
             # on the bus but never brought up (lockout, or an attach that stopped early): the full attach, not just a session switch
             _spawn_root_job("attach", [f"{SBIN}/egpu-hotplug-mount.sh", "--manual"])
             return {"ok": True, "message": "Attaching: driver load, then Game Mode restarts on the eGPU display (about 30 seconds). Reopen this menu afterwards."}
+        fit, card = _driver_fit()
+        if fit: return {"ok": False, "message": FIT_TEXT[fit].format(card)}
         gen = None if _gpu_bdf() or _installed_vendor() != "amd" else _generic_egpu()   # AMD path: the AMD / Intel install only
         if _gpu_bdf() or gen:
             out = _gamescope_env("OUTPUT_CONNECTOR").split(",")[0]
@@ -3630,7 +3662,7 @@ class Plugin:
         main, fallback, old = pv("nvidia-open-egpu-620"), pv("nvidia-open-egpu-615"), pv("nvidia-open-egpu")
         # the driver this machine is on, as the trial records it (/etc/nv-egpu-buddy/driver-dir; absent = 610)
         dd = _read("/etc/nv-egpu-buddy/driver-dir").strip()
-        cur = "beta" if dd.startswith("/var/lib/nvegpu/driver-beta/") else {"nvidia-open-egpu-620": "main", "nvidia-open-egpu-615": "fallback"}.get(dd or ("nvidia-open-egpu-615" if IS_BAZZITE else ""), "old")   # Bazzite: absent = 615
+        cur = "beta" if dd.startswith("/var/lib/nvegpu/driver-beta/") else {"nvidia-open-egpu-620": "main", "nvidia-open-egpu-615": "fallback", "nvidia-legacy-580": "gtx10"}.get(dd or ("nvidia-open-egpu-615" if IS_BAZZITE else ""), "old")   # Bazzite: absent = 615
         vn = lambda v: [int(x) for x in re.findall(r"\d+", v or "0")]
         # a beta the switch can install: the newest Driver Lab recipe (grade A, built here), newer than the main driver
         rc = sorted(glob.glob(f"{USER_HOME}/.local/state/egpu-buddy/driver-recipes/nvidia-open-egpu-[0-9]*/LAB-RECIPE.json"), key=lambda f: vn(os.path.basename(os.path.dirname(f))))
@@ -3650,6 +3682,10 @@ class Plugin:
         upd = cur == "main" and bool(inst) and inst != main and not IS_BAZZITE
         # what "Return" puts back from the main driver: the build before an in-place update, else the fallback
         back = (t.get("from") if t.get("olddir") == t.get("newdir") == "nvidia-open-egpu-620" and t.get("from") else fallback) if cur == "main" else old
+        if cur == "gtx10": back = t.get("from", "") if t.get("newdir") == dd and t.get("olddir") else ""   # "" = a new install: no earlier driver
+        fit, card = _driver_fit()
+        # offered once per Game Mode start; not again by itself after this same switch failed or was undone (the button stays)
+        tried = t.get("newdir") == "nvidia-legacy-580" and t.get("state") in ("failed", "reverted") and fit == "needs-580"
         tail = ""
         try:
             with open(TRIAL_LOG) as f: tail = "".join(f.readlines()[-12:])
@@ -3657,6 +3693,8 @@ class Plugin:
         return {"available": bool(main) and os.path.exists(TRIAL) and _installed_vendor() == "nvidia",
                 # main = 620 (main driver since 0.7.300), fallback = 615 (main 0.7.220-0.7.299), old = 610
                 "main": main, "fallback": fallback, "old": old, "current": cur,
+                "gtx10": pv("nvidia-legacy-580"), "fit": fit, "card": card,
+                "fit_offer": bool(fit) and not t["running"] and not tried and _gamescope_running() and not _game_running() and os.path.exists(TRIAL),
                 "beta": beta, "beta_class": bh.get("class", "") if beta else "", "beta_summary": bh.get("summary", "") if beta else "",
                 "beta_ready": ready, "beta_now": beta_now,
                 "watch": bool(dl.get("watch")),
@@ -3667,7 +3705,7 @@ class Plugin:
                 "acked": _settings().get("trial_ack", "") == t.get("started", ""),
                 # 0.7.300: 620 is the main driver; install.sh marks 610 / 615 machines and the switch is offered once, only in
                 # Game Mode on the eGPU's screen with no game running (NVIDIA install; Bazzite too since 0.7.326)
-                "switch_offer": os.path.exists("/var/lib/nvegpu/driver-switch-620") and not t["running"] and (cur != "main" or upd)
+                "switch_offer": os.path.exists("/var/lib/nvegpu/driver-switch-620") and not t["running"] and not fit and cur != "gtx10" and (cur != "main" or upd)
                     and _installed_vendor() == "nvidia" and os.path.exists(TRIAL) and _gamescope_running() and not _game_running()
                     and os.path.exists("/sys/module/nvidia") and _gamescope_env("OUTPUT_CONNECTOR").split(",")[0] not in ("", "*")
                     and not _gamescope_env("OUTPUT_CONNECTOR").startswith("eDP")}
@@ -3680,9 +3718,18 @@ class Plugin:
     async def start_driver_trial(self):
         """610 / 615 -> 620, the main driver."""
         why = _trial_block()
+        if not why and _driver_fit()[1].startswith("GT"): why = f"The connected {_driver_fit()[1]} does not run on the main driver. Connect the other card first."
         if why: return {"ok": False, "message": why}
         _spawn_root_job("driver-trial", [TRIAL, "start"])
         return {"ok": True, "message": "Switching to driver 620: Safe Detach, then the build (10-20 minutes), then the eGPU is attached with it. If it does not come up, your current driver comes back by itself. You can close this menu."}
+
+    async def start_gtx10_driver(self):
+        """A GTX 10 series card is connected: NVIDIA's 580 driver, the last one for those cards, through the same switch."""
+        why = _trial_block()
+        if not why and _driver_fit()[0] != "needs-580": why = "Connect a GTX 10 series card first: this driver is only for those."
+        if why: return {"ok": False, "message": why}
+        _spawn_root_job("driver-trial", [TRIAL, "start-580"])
+        return {"ok": True, "message": "Installing the GTX 10 series driver (10-20 minutes), then the eGPU is attached with it. If it does not come up, your current driver comes back by itself. You can close this menu."}
 
     async def start_beta_driver(self):
         """The Driver Lab's beta (the newest NVIDIA release our patches carried over to, built here): the same switch."""
@@ -3710,9 +3757,11 @@ class Plugin:
         if _game_running(): return {"ok": False, "message": "Close the running game first."}
         # 610 / 615 are no longer offered (owner, 2026-12-02): only back to the 620 build an update replaced, or off a beta
         t0 = _trial(); dd0 = _read("/etc/nv-egpu-buddy/driver-dir").strip()
-        if not (dd0.startswith("/") or (dd0 == "nvidia-open-egpu-620" and t0.get("olddir") == t0.get("newdir") == dd0 and t0.get("from", "").startswith("620."))):
+        gtx10 = dd0 == "nvidia-legacy-580" and t0.get("newdir") == dd0 and t0.get("olddir")
+        if not (gtx10 or dd0.startswith("/") or (dd0 == "nvidia-open-egpu-620" and t0.get("olddir") == t0.get("newdir") == dd0 and t0.get("from", "").startswith("620."))):
             return {"ok": False, "message": "There is no earlier 620 driver to return to."}
         _spawn_root_job("driver-trial", [TRIAL, "revert"])
+        if gtx10: return {"ok": True, "message": f"Returning to driver {t0.get('from')}. A GTX 10 series card does not run on it: connect the other card afterwards."}
         t = _trial()   # from 620: the driver the switch came from (egpu-driver-trial revert), 615 when not recorded
         back = ("610" if t.get("newdir") == "nvidia-open-egpu-620" and t.get("olddir") == "nvidia-open-egpu" else "615") \
             if _read("/etc/nv-egpu-buddy/driver-dir").strip() == "nvidia-open-egpu-620" else (t.get("from") or "620") \

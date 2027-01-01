@@ -137,7 +137,9 @@ _mod_has() { local f c; f=$(modinfo -n "$1" 2>/dev/null) || return 1
   [ "$($c "$f" 2>/dev/null | grep -acF -- "$2" || true)" -gt 0 ]; }
 removal_proven() {
   grep -qx 'no' "$REMOVAL_PROOF" 2>/dev/null && return 1
-  _mod_has nvidia 'External GPU disconnected.' && _mod_has nvidia_modeset 'Cleaning up stale device from previous surprise removal'
+  _mod_has nvidia 'External GPU disconnected.' && _mod_has nvidia_modeset 'Cleaning up stale device from previous surprise removal' && return 0
+  # the GTX 10 series driver (580, packaging/nvidia-legacy-580): its closed core cannot carry those two; its own patch has these
+  _mod_has nvidia 'Forcing removal.' && _mod_has nvidia_modeset 'display core closed until the driver is reloaded'
 }
 require_removal_proof() {
   removal_proven || die "the installed NVIDIA modules are not the patched hot-unplug build; refusing the display-driver load" 2

@@ -6,6 +6,8 @@
 #   egpu-detect --dock     -> xg-mobile-usb4 | xg-mobile-legacy | usb4 | none   (which dock the eGPU is in, see egpu_dock;
 #                             independent of --device: an XG Mobile on a Legion Go is legion-go-2 + xg-mobile-usb4)
 #   egpu-detect --untested -> one line per difference from the tested configuration (exit 0 = differs, lines printed; 1 = matches the tested machine)
+#   egpu-detect --driver-fit [BDF|DEVICE-ID] -> does the installed NVIDIA driver run this NVIDIA card (see egpu_driver_fit):
+#                             ok | needs-580 | needs-main | unsupported, then the card's name (GTX 10 series only)
 #   egpu-detect --machine  -> NV GPU Buddy track (experimental): what kind of machine this is, see egpu_machine
 #   egpu-detect --selftest -> check the logic against a fake sysfs tree
 # The eGPU is the display-class PCI device that does NOT drive the built-in panel and sits behind a
@@ -133,6 +135,34 @@ egpu_untested() {
   return $r
 }
 
+# ---- NVIDIA card series against the installed driver (0.7.334). The main driver (open kernel modules) runs cards with a GSP
+# processor: GTX 16, RTX 20 and newer = device id 1e00 and up. GTX 10 cards need NVIDIA's 580 driver
+# (packaging/nvidia-legacy-580). Names and ids: NVIDIA's own supported-gpus.json (580.196.11).
+GTX10_CARDS="1b06:GTX 1080 Ti|1b80:GTX 1080|1b81:GTX 1070|1b82:GTX 1070 Ti|1b83:GTX 1060 6GB|1b84:GTX 1060 3GB|1ba0:GTX 1080|1ba1:GTX 1070|1ba2:GTX 1070|1be0:GTX 1080|1be1:GTX 1070|1c02:GTX 1060 3GB|1c03:GTX 1060 6GB|1c04:GTX 1060 5GB|1c06:GTX 1060 6GB|1c20:GTX 1060|1c21:GTX 1050 Ti|1c22:GTX 1050|1c23:GTX 1060|1c60:GTX 1060|1c61:GTX 1050 Ti|1c62:GTX 1050|1c81:GTX 1050|1c82:GTX 1050 Ti|1c83:GTX 1050|1c8c:GTX 1050 Ti|1c8d:GTX 1050|1c8f:GTX 1050 Ti|1c91:GTX 1050|1c92:GTX 1050|1d01:GT 1030|1d02:GT 1010"
+egpu_gtx10_name() { # <device id, 4 hex digits> -> the card's name; 1 = not a GTX 10 series card
+  local n; n=$(printf '%s' "$GTX10_CARDS" | tr '|' '\n' | sed -n "s/^${1,,}://p"); [ -n "$n" ] && printf '%s\n' "$n"; }
+# What is read is the INSTALLED module, not the recorded choice: during a driver switch that is the new driver already.
+# Anything unclear (no NVIDIA driver installed, another maker's card) is "ok": the attach then goes on exactly as before.
+egpu_driver_fit() {
+  local id=${1:-} bdf lic ver name d
+  case "$id" in *:*) bdf=$id; id="" ;; esac
+  if [ -z "$id" ]; then
+    [ -n "$bdf" ] || for d in "$EGPU_SYSFS_ROOT"/sys/bus/pci/devices/*; do
+      [ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] && _egpu_is_display "$d" && { bdf=${d##*/}; break; }; done
+    [ "$(cat "$EGPU_SYSFS_ROOT/sys/bus/pci/devices/$bdf/vendor" 2>/dev/null)" = 0x10de ] || { echo ok; return 0; }
+    id=$(cat "$EGPU_SYSFS_ROOT/sys/bus/pci/devices/$bdf/device" 2>/dev/null); id=${id#0x}
+  fi
+  case "$id" in [0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;; *) echo ok; return 0 ;; esac
+  name=$(egpu_gtx10_name "$id")
+  lic=$(modinfo -F license nvidia 2>/dev/null | head -1); ver=$(modinfo -F version nvidia 2>/dev/null | head -1)
+  case "$lic" in
+    *MIT*) if [ -n "$name" ]; then echo "needs-580 $name"; elif [ $((16#$id)) -lt $((16#1e00)) ]; then echo unsupported; else echo ok; fi ;;
+    # the 580 driver is closed: on it a newer card goes back to the main driver (RTX 50 cards only run on the open modules)
+    NVIDIA) case "$ver" in 580.*) [ $((16#$id)) -ge $((16#1e00)) ] && { echo needs-main; return 0; } ;; esac; echo "ok${name:+ $name}" ;;
+    *) echo "ok${name:+ $name}" ;;
+  esac
+}
+
 # connected outputs of a DRM card, e.g. "DP-1 HDMI-A-1"
 egpu_connected_outputs() {
   local n; for n in "$EGPU_SYSFS_ROOT"/sys/class/drm/"$1"-*; do
@@ -172,6 +202,20 @@ _egpu_selftest() {
   [ "$(egpu_device_profile)" = legion-go-2 ] && [ "$(egpu_dock)" = xg-mobile-usb4 ] || { echo "FAIL Legion Go 2 + XG Mobile: $(egpu_device_profile) $(egpu_dock)"; return 1; }
   echo "AORUS RTX506T AI BOX" > "$t/sys/bus/thunderbolt/devices/0-1/device_name"; echo GIGABYTE > "$t/sys/bus/thunderbolt/devices/0-1/vendor_name"
   [ "$(egpu_dock)" = usb4 ] || { echo "FAIL AORUS dock: $(egpu_dock)"; return 1; }
+  # card series against the installed driver; modinfo is a stand-in: license|version
+  local drv r; modinfo() { case "$*" in *license*) echo "${drv%|*}" ;; *version*) echo "${drv#*|}" ;; esac; }
+  while read -r drv r; do drv=${drv//_/ }
+    for c in $r; do [ "$(egpu_driver_fit "${c%%=*}" | tr ' ' _)" = "${c#*=}" ] || { echo "FAIL fit '$drv' $c: $(egpu_driver_fit "${c%%=*}")"; unset -f modinfo; return 1; }; done
+  done <<'FIT'
+Dual_MIT/GPL|620.73.04 1b06=needs-580_GTX_1080_Ti 1C03=needs-580_GTX_1060_6GB 13c2=unsupported 1e02=ok 2184=ok 2206=ok 2d04=ok junk=ok
+NVIDIA|580.196.11 1b06=ok_GTX_1080_Ti 2d04=needs-main 2184=needs-main
+| 1b06=ok_GTX_1080_Ti 2d04=ok
+FIT
+  drv="Dual MIT/GPL|620.73.04"; echo 0x1b06 > "$t/sys/devices/pci0000:00/0000:00:01.1/0000:60:00.0/0000:61:00.0/0000:62:00.0/device"
+  [ "$(egpu_driver_fit)" = "needs-580 GTX 1080 Ti" ] && [ "$(egpu_driver_fit 0000:62:00.0)" = "needs-580 GTX 1080 Ti" ] || { echo "FAIL fit on the bus: $(egpu_driver_fit)"; unset -f modinfo; return 1; }
+  echo 0x1002 > "$t/sys/devices/pci0000:00/0000:00:01.1/0000:60:00.0/0000:61:00.0/0000:62:00.0/vendor"
+  [ "$(egpu_driver_fit)" = ok ] && [ "$(egpu_driver_fit 0000:62:00.0)" = ok ] || { echo "FAIL fit AMD card"; unset -f modinfo; return 1; }
+  unset -f modinfo
   echo "selftest OK"
 }
 
@@ -308,6 +352,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     --dock) egpu_dock ;;
     --xgm-power) [ "$(egpu_dock)" = xg-mobile-legacy ] || [ "${2:-}" = off ] || exit 0; egpu_asus_power "${2:-}" ;;
     --untested) egpu_untested ;;
+    --driver-fit) egpu_driver_fit "${2:-}" ;;
     --machine) egpu_machine ;;
     --selftest) _egpu_selftest && _egpu_selftest_machine ;;
     *) egpu_find ;;

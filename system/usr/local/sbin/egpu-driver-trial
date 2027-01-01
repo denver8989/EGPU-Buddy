@@ -17,6 +17,8 @@
 #                                 built (its recipe, ~/.local/state/egpu-buddy/driver-recipes, copied to /var/lib/nvegpu/
 #                                 driver-beta): the same Safe Detach / build / attach / health check / automatic return;
 #                                 kept = recorded as the driver to use (driver-dir holds its folder); revert = the one before
+#   egpu-driver-trial start-580   (GTX 10 series cards only) the 580 driver (packaging/nvidia-legacy-580): the same switch;
+#                                 revert = the driver before it
 #   egpu-driver-trial status
 #
 # Nothing here is new teardown or attach logic: it calls the same Safe Detach and Attach the plugin buttons use, and the
@@ -59,6 +61,8 @@ steamos(){ command -v steamos-readonly >/dev/null 2>&1; }
 modver(){ modinfo -F version nvidia 2>/dev/null | head -1; }
 gpu_on_bus(){ lspci -Dn 2>/dev/null | grep -qE ' 0300: 10de:'; }
 gamescope(){ pgrep -n -x 'gamescope(-wl)?'; }
+# the card on the bus against the installed driver (egpu-detect --driver-fit); empty / ok = nothing to say
+fit(){ gpu_on_bus && timeout 10 /usr/local/sbin/egpu-detect --driver-fit 2>/dev/null; }
 on_egpu(){ local g o; g=$(gamescope) || return 1; o=$(tr '\0' '\n' </proc/$g/environ 2>/dev/null | sed -n 's/^OUTPUT_CONNECTOR=//p' | cut -d, -f1); [ -n "$o" ] && [ "$o" != "*" ] && [ "$o" != eDP-1 ]; }
 
 detach(){   # the plugin's Safe Detach; afterwards the driver must be unloaded or nothing may be swapped
@@ -145,6 +149,8 @@ revert_and_attach(){ # <reason>
   fi
   if restore_old; then
     # after the swap the eGPU can take a few seconds to come back on the bus: the attach gave up 9 s before it did (P2LCBQ)
+    case "$(fit)" in needs-*|unsupported)   # the driver before cannot run this card: nothing to attach
+      put reverted "$1 The previous driver $OPV is back. It does not run the card that is connected, so the eGPU stays off and Game Mode stays on the handheld screen."; return 0 ;; esac
     on_egpu || attach || { for _ in $(seq 1 12); do sleep 5; gpu_on_bus && break; done
       gpu_on_bus && { log "the eGPU is back on the bus: attaching once more"; attach; }; } || true   # unplugged meanwhile: not attached
     if on_egpu; then put reverted "$1 The previous driver $OPV is back."
@@ -163,9 +169,14 @@ case "${1:-status}" in
     pick "$CUR" "$bd" ;;
   start) MV=$(sed -n 's/^pkgver=//p' "$PAY/nvidia-open-egpu-620/PKGBUILD" 2>/dev/null)
     [ "$CUR" = nvidia-open-egpu-620 ] && [ "$(modver)" = "$MV" ] && { echo "already on the main driver $MV"; exit 0; }
+    /usr/local/sbin/egpu-detect --driver-fit 2>/dev/null | grep -q "GT" && { echo "this GTX 10 series card does not run on the main driver"; exit 2; }
     pick "$CUR" nvidia-open-egpu-620; [ "$OLDN" = "$NEWN" ] && OPV=$(modver) ;;   # on an older 620 build: the main driver's update
+  start-580) [ "$CUR" = nvidia-legacy-580 ] && { echo "already on the GTX 10 series driver"; exit 0; }
+    /usr/local/sbin/egpu-detect --driver-fit 2>/dev/null | grep -q "GT" || { echo "connect a GTX 10 series card first: this driver is only for those"; exit 2; }
+    pick "$CUR" nvidia-legacy-580 ;;
   revert) case "$CUR" in   # back to the driver the switch to 620 came from (its package files are the ones recorded), else 615
            nvidia-open-egpu-620) o=$(get olddir); [ "$(get newdir)" = nvidia-open-egpu-620 ] && [ -n "$o" ] || o=nvidia-open-egpu-615; pick "$o" nvidia-open-egpu-620 ;;
+           nvidia-legacy-580) o=$(get olddir); [ "$(get newdir)" = nvidia-legacy-580 ] && [ -n "$o" ] || { echo "no earlier driver is kept: switch to the main driver instead"; exit 2; }; pick "$o" nvidia-legacy-580 ;;
            /*) o=$(get olddir); [ "$(get newdir)" = "$CUR" ] && [ -n "$o" ] || o=nvidia-open-egpu-620; pick "$o" "$CUR" ;;   # beta -> the one before
                          *) pick nvidia-open-egpu nvidia-open-egpu-615 ;; esac ;;
   boot) o=$(get olddir); n=$(get newdir); pick "${o:-nvidia-open-egpu}" "${n:-nvidia-open-egpu-615}" ;;   # older state files: 610 -> 615
@@ -197,7 +208,7 @@ case "${1:-status}" in
       else put failed "The machine restarted while switching to driver $TPV and the previous driver could not be put back automatically. Details: $LOG"; fi ;;
     esac; exit 0 ;;
 
-  start|start-lab|start-beta)
+  start|start-lab|start-beta|start-580)
     [ -n "$TPV" ] && [ -n "$OPV" ] || { echo "the driver files ($NEWN) are not installed"; exit 2; }
     [ -z "$LABREL" ] && [ "$(modver)" = "$TPV" ] && [ "$(get state)" = kept ] && { echo "the driver $TPV is already in use"; exit 0; }
     [ -n "$LABREL" ] && lab_installed && { echo "a Driver Lab build is already in use: return to the normal driver first"; exit 0; }
@@ -236,7 +247,7 @@ case "${1:-status}" in
     attach; if healthy "$TPV"; then
       if [ -n "$LABREL" ]; then   # a lab build is never the recorded driver: a reinstall or self-heal brings the normal one
         put kept "Driver Lab build of $TPV is running the eGPU. Return to the normal driver in NVIDIA settings > Advanced Tinkering > Driver Lab."
-      else echo "$NEWN" > "$SEL"; bazzite && [ "$OLDN" = nvidia-open-egpu-615 ] && rm -rf /var/lib/nvegpu/bazzite/ext.prev   # 615 is not offered again
+      else echo "$NEWN" > "$SEL"; [ "$NEWN" = nvidia-legacy-580 ] && rm -f /var/lib/nvegpu/gtx10-seen; bazzite && [ "$OLDN" = nvidia-open-egpu-615 ] && rm -rf /var/lib/nvegpu/bazzite/ext.prev   # 615 is not offered again
         put kept "Driver $TPV is running the eGPU. You can return to $OPV at any time in Setup & updates."; fi
       report; finish; exit 0; fi
     report; revert_and_attach "The eGPU did not come up with the driver $TPV."; finish; exit 7 ;;
@@ -250,5 +261,5 @@ case "${1:-status}" in
     sed -i '/^started=/d' "$STATE" 2>/dev/null; echo "started=$(date +%s)" >> "$STATE"   # a new operation: the plugin shows its result once
     revert_and_attach "Return to the previous driver requested."; finish; exit 0 ;;
 
-  *) echo "usage: egpu-driver-trial start|start-beta|start-lab|revert|revert-lab|boot|status"; exit 1 ;;
+  *) echo "usage: egpu-driver-trial start|start-580|start-beta|start-lab|revert|revert-lab|boot|status"; exit 1 ;;
 esac

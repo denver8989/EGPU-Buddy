@@ -251,14 +251,21 @@ fi
 
 # A new NVIDIA install (no patched driver on this machine yet, none chosen) starts on the main driver 620. Machines already
 # on 610 or 615 keep it until they take the plugin's switch (Safe Detach, build, health check, automatic return).
+# ...unless a GTX 10 series card is connected: those only run on NVIDIA's 580 driver (0.7.334, packaging/nvidia-legacy-580).
+# Only for the choice made below on a NEW install: a machine with a driver keeps it, the plugin offers the switch.
+gtx10(){ [ -f "$ROOT/packaging/nvidia-legacy-580/PKGBUILD" ] && bash "$ROOT/system/usr/local/sbin/egpu-detect" --driver-fit 2>/dev/null | grep -q "GT"; }
 if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" != 1 ] && [ ! -e /etc/nv-egpu-buddy/driver-dir ] && [ ! -d /home/.egpu-buddy/sysext ] \
    && ! pacman -Q nvidia-open-egpu-dkms >/dev/null 2>&1 && [ -f "$ROOT/packaging/nvidia-open-egpu-620/PKGBUILD" ] && want driver; then
-  sudo mkdir -p /etc/nv-egpu-buddy && echo nvidia-open-egpu-620 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install: the NVIDIA driver 620 (the main driver)"
+  sudo mkdir -p /etc/nv-egpu-buddy
+  if gtx10; then echo nvidia-legacy-580 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install with a GTX 10 series card: the NVIDIA driver 580"
+  else echo nvidia-open-egpu-620 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install: the NVIDIA driver 620 (the main driver)"; fi
 fi
 # Bazzite likewise since 0.7.326 (absent = 615 there). An image that carries NVIDIA's own driver keeps the matching 615.
 if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" = 1 ] && [ ! -e /etc/nv-egpu-buddy/driver-dir ] && [ ! -d /var/lib/nvegpu/bazzite/ext ] \
    && ! rpm -q nvidia-driver >/dev/null 2>&1 && want driver; then
-  sudo mkdir -p /etc/nv-egpu-buddy && echo nvidia-open-egpu-620 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install: the NVIDIA driver 620 (the main driver)"
+  sudo mkdir -p /etc/nv-egpu-buddy
+  if gtx10; then echo nvidia-legacy-580 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install with a GTX 10 series card: the NVIDIA driver 580"
+  else echo nvidia-open-egpu-620 | sudo tee /etc/nv-egpu-buddy/driver-dir >/dev/null && say "== new install: the NVIDIA driver 620 (the main driver)"; fi
 fi
 # the kept driver's tool: the 610 one re-linked the 610 image on exit, so a kept 615 trial fell back to 610 after every update
 # the chosen driver: a name under packaging/, or a Driver Lab beta's own folder (/var/lib/nvegpu/driver-beta/...)
@@ -695,7 +702,7 @@ if want driver; then
     sudo bash -c 'set -e; L=/usr/local/lib/egpu-buddy/bazzite; mkdir -p "$L"
       install -m755 "$1/egpu-bazzite-driver" /usr/local/sbin/egpu-bazzite-driver
       install -m644 "$1/fetch-kernel-devel.py" "$1/build-modules.sh" "$1/build-userspace.sh" "$L/"
-      for d in "$2" "$3"; do n=${d##*/}; rm -rf "$L/$n"; mkdir -p "$L/$n"   # both: the main driver and the one before it
+      for d in "$2" "$3" "$4"; do n=${d##*/}; rm -rf "$L/$n"; mkdir -p "$L/$n"   # the main driver, the one before it, the GTX 10 series one
         install -m644 "$d"/PKGBUILD "$d"/*.patch "$L/$n/"; cp -r "$d/userspace" "$L/$n/userspace"; done
       # nouveau must never take the eGPU before the patched driver (the driver extension blacklists it once merged;
       # this covers the boot before that, and the kernel parameter the initramfs)
@@ -713,7 +720,7 @@ if want driver; then
       command -v restorecon >/dev/null && restorecon /usr/local/sbin/egpu-bazzite-driver /usr/local/sbin/nvidia-egpu-hotplug.sh /etc/udev/rules.d/90-nvidia-egpu-hotplug.rules /etc/modprobe.d/egpu-nvidia-open.conf /etc/systemd/system/egpu-bazzite-driver-guard.service /etc/systemd/system/egpu-bazzite-boot-ok.service 2>/dev/null || true
       # a link left by 0.7.146 (merged LIVE under the session) is kept; the counter starts clean
       [ -L /etc/extensions/egpu-nvidia ] && { systemctl enable egpu-bazzite-driver-guard.service egpu-bazzite-boot-ok.service >/dev/null 2>&1; mkdir -p /var/lib/nvegpu/bazzite; echo 0 > /var/lib/nvegpu/bazzite/boot-attempts; } || true
-      udevadm control --reload 2>/dev/null || true' _ "$BZ" "$ROOT/packaging/nvidia-open-egpu-620" "$ROOT/packaging/nvidia-open-egpu-615"
+      udevadm control --reload 2>/dev/null || true' _ "$BZ" "$ROOT/packaging/nvidia-open-egpu-620" "$ROOT/packaging/nvidia-open-egpu-615" "$ROOT/packaging/nvidia-legacy-580"
     say "== Bazzite: building the patched NVIDIA driver (10-20 minutes the first time: about 1 GB of downloads)"
     sudo env EGPU_DRIVER_FORCE="${EGPU_DRIVER_FORCE:-0}" /usr/local/sbin/egpu-bazzite-driver --build; brc=$?
     case $brc in
@@ -743,7 +750,7 @@ else
      { f=$(modinfo -n nvidia 2>/dev/null); case "$f" in
          *.zst) zstd -dcq "$f" 2>/dev/null ;; *.xz) xz -dcq "$f" 2>/dev/null ;;
          *.gz) gzip -dcq "$f" 2>/dev/null ;; *) cat "$f" 2>/dev/null ;; esac; } |
-     grep -caF 'External GPU disconnected.' | grep -qv '^0$'; then   # -c reads it all: -q stopped early and pipefail called the SIGPIPE a miss
+     grep -caE 'External GPU disconnected\.|Forcing removal\.' | grep -qv '^0$'; then   # -c reads it all: -q stopped early and pipefail called the SIGPIPE a miss
     say "== the installed NVIDIA modules are this project's patched build (surprise unplug is handled)"
   else
     say "== patched driver not installed. Without it a cable yank can hang the compositor (safe detach still works)."
@@ -761,14 +768,23 @@ if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" != 1 ] && [ "${DRIVER_FAILED:-0}"
     # on an older build of the main driver (620.70.06 when the main driver became 620.73.04): the same offer, once per
     # new main version; the switch moves it (Safe Detach, build, attach, check, the one before back on failure)
     [ -e "/var/lib/nvegpu/driver-update-$_mpv-offered" ] || { sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 "/var/lib/nvegpu/driver-update-$_mpv-offered" && say "== the main driver is now $_mpv (this machine runs $_ipv): the plugin offers the update in Game Mode (eGPU on, no game running)"; }
-  elif grep -qxE 'nvidia-open-egpu-620|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620   # on 620 or a beta
+  elif grep -qxE 'nvidia-open-egpu-620|nvidia-legacy-580|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620   # on 620, the GTX 10 driver or a beta
   elif [ ! -e /var/lib/nvegpu/driver-switch-620-done ]; then sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 && say "== driver 620 is now the main driver: the plugin offers the switch in Game Mode (eGPU on, no game running)"; fi
 fi
 
 # Bazzite: the same offer since 0.7.326, for a machine on 615 with our driver in place
 if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" = 1 ] && [ "${DRIVER_FAILED:-0}" != 1 ] && [ -d /var/lib/nvegpu/bazzite/ext ] && ! rpm -q nvidia-driver >/dev/null 2>&1; then
-  if grep -qxE 'nvidia-open-egpu-620|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620
+  if grep -qxE 'nvidia-open-egpu-620|nvidia-legacy-580|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620
   elif [ ! -e /var/lib/nvegpu/driver-switch-620-done ]; then sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 && say "== driver 620 is now the main driver: the plugin offers the switch in Game Mode (eGPU on, no game running)"; fi
+fi
+
+# A GTX 10 series card that was tried before this version knew them: the kernel log has the open driver's refusal. Noted once,
+# so the plugin can offer the 580 driver although the card is not connected right now.
+if [ "$GPU_VENDOR" != amd ] && [ ! -e /var/lib/nvegpu/gtx10-checked ] && ! grep -qx nvidia-legacy-580 /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then
+  _g=$(timeout 30 sudo journalctl _TRANSPORT=kernel --since "-60 days" --no-pager -o cat -g 'NVIDIA GPU .*PCI ID: 10de:1[bcd]' 2>/dev/null | grep -oiE '10de:1[bcd][0-9a-f]{2}' | tail -1)
+  _g=$([ -n "$_g" ] && bash "$ROOT/system/usr/local/sbin/egpu-detect" --driver-fit "${_g#*:}" 2>/dev/null | sed -n 's/^[a-z0-9-]* \(GT.*\)/\1/p')
+  sudo mkdir -p /var/lib/nvegpu; sudo touch /var/lib/nvegpu/gtx10-checked
+  [ -n "$_g" ] && { echo "$_g" | sudo tee /var/lib/nvegpu/gtx10-seen >/dev/null; say "== a $_g was connected before: the plugin offers the GTX 10 series driver for it"; }
 fi
 
 # ---- gamescope built on the device (only when no shipped build runs here; needs the SteamOS build root from the driver step)

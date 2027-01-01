@@ -1,0 +1,57 @@
+# EGPU Buddy: NVIDIA's 580 driver for GTX 10 series cards only (see README.md). NVIDIA's own closed core, byte for byte as
+# shipped; only the kernel interface source around it (MIT) is patched. The package keeps the name of the main driver's
+# package, so every EGPU Buddy tool (switch, self-heal, uninstall, pacman guard) handles it like any other version.
+pkgbase=nvidia-open-egpu
+pkgname=('nvidia-open-egpu-dkms')
+pkgver=580.196.11
+pkgrel=1
+epoch=1
+pkgdesc='NVIDIA 580 kernel modules for GTX 10 series eGPUs (NVIDIA closed core, EGPU Buddy unplug patches)'
+arch=('x86_64')
+url='https://www.nvidia.com/'
+license=('LicenseRef-NVIDIA-Driver-License-Agreement')
+options=('!buildflags' '!lto' '!strip')
+_pkg="NVIDIA-Linux-x86_64-${pkgver}"
+source=("https://download.nvidia.com/XFree86/Linux-x86_64/${pkgver}/${_pkg}.run"
+        '101-nvidia-580-modeset-default.patch'
+        '102-nvidia-580-cursor-crash.patch'
+        '103-nvidia-580-linux-7.4.patch'
+        '105-nvidia-580-uvm-suspend.patch'
+        '160-nvidia-580-egpu-hotplug.patch'
+        'nvidia-egpu-hotplug.rules'
+        'nvidia-egpu-hotplug.sh')
+sha256sums=('ffc99e852d31cc0d01d246a35374c8ff18035b4adb328ead4cd06ef878dac57e'
+            '163c57160cc1033020680f638b44ebd94b496152dcd8951e87d5077d4d5c2009'
+            'c1a1cf05dd12efd67858180461ad97a6ebe206b55b56df207854b322ce734613'
+            '44bf77b6575b6e4cd8a1736e477d897322c4d02c5fa95fc9937ddeaf29905532'
+            'e5ed3b47e03065115b1dcb82f45b7f4f64fa7739570e563ceaf1338f5835c564'
+            'a506de383bbacc796b100bad8a17a2d4d1aae88f3eb4175977b34b5e6d5bcef4'
+            'f502e8062d6458792a08d54479eb82d16592e1981e46f3e9e3838cd7a3bd03eb'
+            '31a057be4dce6e4e9587adf317cf2ed9df1dd2968e1e2866bad4e9fd7a6f47eb')
+
+prepare() {
+    rm -rf "${_pkg}"; sh "${_pkg}.run" --extract-only
+    # Arch / CachyOS nvidia-580xx-utils fixes (AUR, pkgrel 3): modeset on, cursor crash, kernel 7.4, suspend
+    patch -d "${_pkg}/kernel" -Np1 -i "${srcdir}/101-nvidia-580-modeset-default.patch"
+    patch -d "${_pkg}/kernel" -Np1 -i "${srcdir}/102-nvidia-580-cursor-crash.patch"
+    patch -d "${_pkg}/kernel" -Np1 -i "${srcdir}/103-nvidia-580-linux-7.4.patch"
+    patch -d "${_pkg}/kernel" -Np1 -i "${srcdir}/105-nvidia-580-uvm-suspend.patch"
+    # EGPU Buddy: patches 160 / 165 / 166 / 167 of the main driver, carried over to the 580 interface source
+    patch -d "${_pkg}/kernel" -Np1 -i "${srcdir}/160-nvidia-580-egpu-hotplug.patch"
+
+    local conf="${_pkg}/kernel/dkms.conf" i=0 m
+    sed -i "s/__VERSION_STRING/${pkgver}/; s/__JOBS/\`nproc\`/; s/__EXCLUDE_MODULES//; s/__DKMS_MODULES//; s/NV_EXCLUDE_BUILD_MODULES/IGNORE_PREEMPT_RT_PRESENCE=1 NV_EXCLUDE_BUILD_MODULES/" "$conf"
+    for m in nvidia nvidia-uvm nvidia-modeset nvidia-drm nvidia-peermem; do
+        printf 'BUILT_MODULE_NAME[%d]="%s"\nDEST_MODULE_LOCATION[%d]="/kernel/drivers/video"\n' $i $m $i >> "$conf"; i=$((i + 1)); done
+}
+
+package_nvidia-open-egpu-dkms() {
+    depends=('dkms' 'libglvnd' "nvidia-utils=${pkgver}")
+    provides=("nvidia-open=${pkgver}" 'NVIDIA-MODULE')
+    conflicts=('nvidia-open' 'nvidia-open-dkms' 'nvidia-open-egpu' 'NVIDIA-MODULE')
+    install -d -m755 "${pkgdir}/usr/src"
+    cp -dr --no-preserve='ownership' "${_pkg}/kernel" "${pkgdir}/usr/src/nvidia-${pkgver}"
+    install -D -m644 "${_pkg}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    install -D -m644 "${srcdir}/nvidia-egpu-hotplug.rules" "${pkgdir}/usr/lib/udev/rules.d/90-nvidia-egpu-hotplug.rules"
+    install -D -m755 "${srcdir}/nvidia-egpu-hotplug.sh" "${pkgdir}/usr/lib/nvidia-egpu/nvidia-egpu-hotplug.sh"
+}

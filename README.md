@@ -141,7 +141,7 @@ Details per machine: [TESTED.md](TESTED.md). Testers and contributors: [CREDITS.
 **Operating systems:** SteamOS 3.8 to 3.10, CachyOS (Deckify) and **Bazzite** (handheld image, bazzite-deck) tested; Bazzite fully working. On Bazzite the patched NVIDIA driver is built on the device for its kernel (no
 NVIDIA driver needed from Bazzite) and the NVIDIA picture fix is built into the gamescope Bazzite ships.
 
-**NVIDIA:** RTX 30 and RTX 50 tested here (desktop cards, and a laptop RTX 50 in an XG Mobile); RTX 40 reported working by a user (RTX 4070). **AMD and Intel eGPUs:**
+**NVIDIA:** RTX 30 and RTX 50 tested here (desktop cards, and a laptop RTX 50 in an XG Mobile); RTX 40 reported working by a user (RTX 4070). GTX 10 series: in testing, on its own driver (580), offered by the plugin when such a card is connected. **AMD and Intel eGPUs:**
 beta, testing in progress on an AMD RX 6800 XT, RX 6750 XT, RX 9070 and RX 9070 XT (choose "AMD / Intel" at the first install). Reports are welcome. Details: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 ## Install
