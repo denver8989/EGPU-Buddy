@@ -4,10 +4,13 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2027-01-01: 0.7.341 PREPARED, committed locally, NOT pushed or released (needs the owner's OK)
+- NVIDIA on SteamOS, every handheld: egpu-surprise-recover releases the desktop login pin once the desktop is back after a cable pull (`pin_done`, was ROG Ally / XG Mobile only). Kept when the eGPU is back already, with boot-desktop, on CachyOS and Bazzite. tests/test_cable_pull_pin.py + 6 simulated routes; no real pull on SteamOS.
+
 ## 2027-01-01: 0.7.340 RELEASED (owner: yes)
 - Power limit range = the card's own (owner: "320 power cap in our app is unacceptable it's meant to be card specific"). Fixed 100-320 W removed from nv-egpu-buddy-privileged, egpu-buddy.qml (AMD too), index.html, index.tsx fallback; tests/test_power_limit.py. On the owner's 5060 Ti: 180 accepted, 181 / 149 refused with the range.
 - dragneel's report NNQ8FL (GTX 1080 Ti, 0.7.339, driver 580): held back by heat (80-90 C, 105 of 174 samples), never by power (peak 235 of 250 W). eGPU link lost 17:14, 17:19, 17:24, 17:52 (last in a game): unplugged or by itself is unknown, ask them. 1080p@120 picked in our Screen settings was applied.
-- NVIDIA on SteamOS, not ROG Ally: after a cable pull on the desktop Return to Gaming Mode comes back to the desktop (simulated; the 0.7.137 release is $XGA only). Fix offered, owner has not asked for it. Its guard must use lspci, `back()` is always false off the Ally.
+- dragneel's heat loss, measured from the report: 1750 MHz on average against 1835 at best (4.6 %), worst dip 1518 MHz (17 %), 39 % of the samples 5 % or more below the best.
 
 ## 2027-01-01: PR #23 merged, 0.7.339 RELEASED (owner: "do both")
 - AMD cable pull: no driver patch exists (NVIDIA has 160/165/166/167). Labaman's Legion Go S + RX 9060 XT, SteamOS 3.10.3: PipeWire holds the sound card in snd_card_free, and a kernel panic in the GPU teardown. Asked them for an issue with backtraces + uname -r. Upstream leads: 836f44ba87ed, 266fab831396 (Oct 2026, not in the v7.4 tag). amdgpu also drives the built-in screen: a patched module is risky, get the dumps first, ask the owner.

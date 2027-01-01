@@ -1,3 +1,8 @@
+0.7.341 — "Return to Gaming Mode" works after a pulled cable on SteamOS with an NVIDIA eGPU.
+
+- Fixed: after pulling the eGPU's cable on the desktop, "Return to Gaming Mode" kept bringing the desktop back until a restart or until the eGPU was connected again. (SteamOS, NVIDIA eGPUs, every handheld. The ROG Ally and XG Mobile already had this fix.)
+- Tested in a simulation only, not yet with a real cable pull on SteamOS.
+
 0.7.340 — The power limit now follows your own card.
 
 - Fixed: EGPU Buddy only accepted power limits from 100 to 320 W, whatever the card. The slider and the limit now use the card's own lowest and highest value. (NVIDIA; in the desktop app also AMD.)
