@@ -7,6 +7,8 @@
 - Fixed: going back from a beta driver could be reported as failed after the main driver had moved on. (NVIDIA.)
 - Fixed: picking 1080p in Steam's display settings on a 4K screen went back to 4K after two seconds. Your pick now stays until Game Mode restarts. (Game Mode, every graphics card.)
 - Fixed: a resolution picked in EGPU Buddy's Screen settings also went back to the screen's best one. It now stays, also after a restart. (Game Mode, NVIDIA.)
+- Tested: the TV reconnect ran on a Legion Go 2 with an RTX 5060 Ti and an LG TV, and the picture came back clean. Not tested yet: a TV that was really off when the eGPU connected.
+- Tested: 620.85.02 runs on that same device (CachyOS). 621.73.07 builds there but has not run on a graphics card yet. Neither was built on Bazzite or SteamOS. The resolution fixes were tested in a simulation only.
 
 What the new NVIDIA drivers bring
 
