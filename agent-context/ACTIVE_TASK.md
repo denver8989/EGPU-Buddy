@@ -4,7 +4,10 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
-## 2027-01-01: PR #23 (Labaman) reviewed, NOT merged, waiting for their changes
+## 2027-01-01: PR #23 merged, 0.7.339 being released (owner: "do both")
+- AMD cable pull: no driver patch exists (NVIDIA has 160/165/166/167). Labaman's Legion Go S + RX 9060 XT, SteamOS 3.10.3: PipeWire holds the sound card in snd_card_free, and a kernel panic in the GPU teardown. Asked them for an issue with backtraces + uname -r. Upstream leads: 836f44ba87ed, 266fab831396 (Oct 2026, not in the v7.4 tag). amdgpu also drives the built-in screen: a patched module is risky, get the dumps first, ask the owner.
+
+## 2027-01-01: PR #23 (Labaman) review (both asked routes were added in 688961e)
 - Stale "Safe to unplug" + SteamOS Return to Gaming Mode for AMD / Intel. Merges on 0.7.338, 190 tests + both SteamOS simulations pass.
 - Asked on the PR for two missing routes (simulated, still stuck on the desktop): cable pull on the desktop (`surprise)` pins after removing generic-attached); attached in Game Mode -> desktop -> failed Safe Detach (no generic-attach-session). Merge + release (credit Labaman) only after that and with the owner's OK.
 - egpu-desktop-display-autostart.sh is Hidden=true, never runs: not a cause. NVIDIA on SteamOS (not ROG Ally) probably has the cable-pull problem too: read only, untested, not mentioned on the PR.

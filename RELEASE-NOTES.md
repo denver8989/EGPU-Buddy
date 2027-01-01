@@ -1,3 +1,11 @@
+0.7.339 — "Return to Gaming Mode" works again on SteamOS with an AMD or Intel eGPU.
+
+- Fixed: with the eGPU connected on the desktop, "Return to Gaming Mode" could bring the desktop back instead. The same after a Safe Detach or a pulled cable. (SteamOS, AMD and Intel eGPUs.)
+- Fixed: "Safe to unplug" could stay on screen after the eGPU was back in use. (Every eGPU, every system.)
+- Tested by Labaman on a Legion Go S with an RX 9060 XT: Safe Detach, reconnecting, and switching between desktop and Game Mode. After a pulled cable: in a simulation only. Intel and NVIDIA: simulation only.
+- Still open: pulling the cable of an AMD eGPU without Safe Detach can crash the system. Use Safe Detach first.
+- Contributor: thank you to [Labaman](https://github.com/Labaman), who found and fixed both ([PR #23](https://github.com/denver8989/EGPU-Buddy/pull/23)).
+
 0.7.338 — A paired LG TV is found again after its cable moves to another HDMI port.
 
 - Fixed: after pairing an LG TV, moving the eGPU's cable to another HDMI port on the TV could leave the TV black on the desktop, because EGPU Buddy thought it was showing something else. It now notices the new port by itself. (Paired LG TVs, every graphics card.)
