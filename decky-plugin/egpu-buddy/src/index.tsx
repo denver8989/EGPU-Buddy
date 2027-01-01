@@ -206,9 +206,10 @@ async function updateInPlace(version: string): Promise<Result> {
   return { ok: true, message: `Confirm in Decky's prompt: the plugin updates in place to ${version}, then its system files install (no restart).` };
 }
 const popNotice = callable<[], string>("pop_notice");
-type Trial = { available: boolean; main: string; fallback: string; beta: string; beta_class: string; beta_summary: string; watch: boolean; old: string; current: "old" | "fallback" | "main" | "beta"; main_update?: boolean; back?: string; beta_ready?: string; beta_now?: string; to: string; from: string; installed: string; state: string; message: string; running: boolean; log: string; started: number; progress: number; step: string; acked: boolean; switch_offer?: boolean };
+type Trial = { available: boolean; main: string; fallback: string; beta: string; beta_class: string; beta_summary: string; watch: boolean; old: string; current: "old" | "fallback" | "main" | "beta" | "gtx10"; gtx10?: string; fit?: "" | "needs-580" | "needs-main" | "unsupported"; card?: string; fit_offer?: boolean; main_update?: boolean; back?: string; beta_ready?: string; beta_now?: string; to: string; from: string; installed: string; state: string; message: string; running: boolean; log: string; started: number; progress: number; step: string; acked: boolean; switch_offer?: boolean };
 const getTrial = callable<[], Trial>("get_driver_trial");
 const startTrial = callable<[], Result>("start_driver_trial");
+const startGtx10 = callable<[], Result>("start_gtx10_driver");
 const startBeta = callable<[], Result>("start_beta_driver");
 const revertTrial = callable<[], Result>("revert_driver_trial");
 const driverLabTrial = callable<[boolean], Result>("driver_lab_trial");
@@ -490,11 +491,26 @@ function TrialModal({ closeModal }: { closeModal?: () => void }) {
       bAlertDialog strOKButtonText={done ? "OK" : "Working… (B hides this)"} bOKDisabled={!done} onOK={close} onCancel={close} closeModal={close} />
   );
 }
+// The connected card does not run on the installed driver (0.7.334): asked by itself once per Game Mode start, and from the
+// button in Setup & updates. One press installs the right driver through the same switch, with its automatic return.
+const SERIES = "RTX 50, 40, 30, 20 and GTX 16";
+const fitDialog = (t: Trial, done?: () => void, run?: (fn: () => Promise<Result>) => void) => {
+  const go = async (fn: () => Promise<Result>) => { done?.(); if (run) { run(fn); return; } const r = await fn(); toaster.toast({ title: appName(), body: r.message, duration: 10000 }); };
+  const how = `The driver is downloaded from NVIDIA and built on this device (10-20 minutes, about 6 GB free space needed), then the eGPU is attached with it and checked. If it does not come up, driver ${t.installed} comes back by itself. Keep the charger and the eGPU connected.`;
+  if (t.fit === "unsupported") showModal(<ConfirmModal strTitle="This card is not supported" strDescription={`The connected NVIDIA card is older than EGPU Buddy's drivers. Supported: ${SERIES}, and GTX 10 (testing). You can unplug the eGPU.`} bAlertDialog strOKButtonText="OK" onOK={() => done?.()} onCancel={() => done?.()} />);
+  else if (t.fit === "needs-main") showModal(<ConfirmModal strTitle="This card needs the main driver" strDescription={`The GTX 10 series driver ${t.installed} is installed, and the connected card is newer. It needs driver ${t.main}.\n\n${how}`}
+    strOKButtonText={`Install driver ${t.main}`} strCancelButtonText="Later" onOK={() => go(startTrial)} onCancel={() => done?.()} />);
+  else showModal(<ConfirmModal strTitle={`Your ${t.card || "GTX 10 card"} needs another driver`} strDescription={`The installed driver ${t.installed} only runs ${SERIES} cards. GTX 10 series cards need NVIDIA's driver ${t.gtx10}. This is new in EGPU Buddy and still being tested.\n\n${how}`}
+    strOKButtonText={`Install driver ${t.gtx10}`} strCancelButtonText="Later" onOK={() => go(startGtx10)} onCancel={() => done?.()} />);
+};
+const fitLine = (t: Trial) => t.fit === "needs-580" ? `Your ${t.card} needs driver ${t.gtx10}` : t.fit === "needs-main" ? `The connected card needs driver ${t.main}` : t.fit === "unsupported" ? "The connected card is not supported" : "";
+let fitAsked = "";
 const maybeShowTrial = async () => {
   if (trialOpen) return;
   const t = await getTrial();
   const recent = t.started && Date.now() / 1000 - t.started < 7200;
   if (recent && (t.running || (["kept", "reverted", "failed"].includes(t.state) && !t.acked))) { trialOpen = true; showModal(<TrialModal />); return; }
+  if (t.fit_offer && fitAsked !== `${t.fit} ${t.card}`) { fitAsked = `${t.fit} ${t.card}`; trialOpen = true; fitDialog(t, () => { trialOpen = false; }); return; }
   // 0.7.300: driver 620 is the main driver. A 610 / 615 machine is asked once per Game Mode start (Later = next time), only on
   // the eGPU's screen with no game running (the backend checks that); any outcome of the switch ends the asking.
   if (t.switch_offer && !switchAsked) {
@@ -1197,7 +1213,7 @@ function useBuddy(modern?: { need: Need[]; full: boolean }) {
                 strDescription={`The eGPU is safely detached, the NVIDIA driver ${tr.main} is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now (${tr.main_update ? tr.installed : tr.current === "fallback" ? tr.fallback : tr.old}) is put back and attached again by itself. If the machine resets or hangs during the switch, it is put back at the next boot, before the eGPU is used. Keep the charger and the eGPU connected. Everything is logged to /var/log/egpu-driver-trial.log.`}
                 strOKButtonText="Switch now" bDestructiveWarning onOK={() => run(startTrial)} />);
   const askBack = () => { if (!tr) return; const back = tr.back;
-                showModal(<ConfirmModal strTitle={`Return to ${back}`} strDescription={`The eGPU is safely detached, the driver ${back} is put back (offline, a few minutes) and the eGPU is attached again.`}
+                showModal(<ConfirmModal strTitle={`Return to ${back}`} strDescription={`The eGPU is safely detached, the driver ${back} is put back (offline, a few minutes) and the eGPU is attached again.${tr.current === "gtx10" ? " A GTX 10 series card does not run on it: connect the other card afterwards." : ""}`}
                   strOKButtonText="Return" onOK={() => run(revertTrial)} />); };
   const setNvCec = (v: boolean) => run(async () => {
             const r = await setTvOption("nvidia_dp_cec", v); setTrm(await getTvRemote());
@@ -1517,22 +1533,33 @@ function Classic() {
       {tab === "setup" && tr?.available && (
         <PanelSection title="NVIDIA driver">
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>
+            Supported cards: {SERIES} (driver {tr.main}); GTX 10 (driver {tr.gtx10}, testing).
+          </div></PanelSectionRow>
+          {tr.fit && <PanelSectionRow><div style={{ fontSize: "12px", color: "#f0b429" }}>{fitLine(tr)}.</div></PanelSectionRow>}
+          {(tr.fit === "needs-580" || tr.fit === "needs-main") && <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || !!su?.busy || gameUp || !s?.game_mode}
+            onClick={() => fitDialog(tr, undefined, run)}>Install the driver for this card</ButtonItem></PanelSectionRow>}
+          <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>
             Main driver: {tr.main}.{tr.current === "beta" && tr.beta_now ? ` Beta: ${tr.beta_now}.` : ""} Running now: {tr.installed || "not installed"}.
           </div></PanelSectionRow>
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>
-            {tr.current === "beta" ? `You are on the beta driver ${tr.beta_now}: NVIDIA's newest release with EGPU Buddy's patches carried over by the Driver Lab. "Switch to driver ${tr.main}" goes back to the main driver.`
+            {tr.current === "gtx10" ? `You are on the GTX 10 series driver (testing). NVIDIA CEC, the VRAM test patch and the Driver Lab belong to the main driver and are not available on it.`
+              : tr.current === "beta" ? `You are on the beta driver ${tr.beta_now}: NVIDIA's newest release with EGPU Buddy's patches carried over by the Driver Lab. "Switch to driver ${tr.main}" goes back to the main driver.`
               : tr.beta_ready ? `Beta: NVIDIA ${tr.beta_ready}. The Driver Lab carried EGPU Buddy's patches over to it and built it on this device. Not tested by EGPU Buddy yet; if it does not come up, your current driver comes back by itself.`
               : tr.beta ? `Beta: NVIDIA ${tr.beta}, found by the Driver Lab's daily check: ${tr.beta_class === "A" ? "EGPU Buddy's patches carry over (the recipe is being prepared)" : tr.beta_class === "B" ? "the patches apply, a review by hand is needed" : "the patches do not carry over yet"}.`
               : tr.watch ? "Beta: none. The Driver Lab checks NVIDIA for a newer driver every day." : "Beta: none. Turn on the Driver Lab's release watch (NVIDIA settings > Advanced Tinkering) to check NVIDIA for newer drivers every day."}
           </div></PanelSectionRow>
-          {tr.beta_ready && tr.current !== "beta" && (
+          {tr.beta_ready && tr.current !== "beta" && tr.current !== "gtx10" && !tr.fit && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || !!su?.busy || gameUp || !s?.game_mode}
               onClick={askBeta}>Try beta driver {tr.beta_ready}</ButtonItem></PanelSectionRow>
           )}
           {tr.message && <PanelSectionRow><div style={{ fontSize: "12px", color: tr.state === "failed" ? "#ff6b6b" : tr.state === "kept" ? "#4caf50" : "#f0b429" }}>{tr.message}</div></PanelSectionRow>}
-          {(tr.current !== "main" || tr.main_update) && (
+          {(tr.current !== "main" || tr.main_update) && !tr.fit && !(tr.current === "gtx10" && tr.card) && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || !!su?.busy || gameUp || !s?.game_mode}
               onClick={askMain}>Switch to driver {tr.main}</ButtonItem></PanelSectionRow>
+          )}
+          {tr.current === "gtx10" && !!tr.back && !tr.fit && (
+            <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || gameUp || !s?.game_mode}
+              onClick={askBack}>{`Return to the previous driver ${tr.back}`}</ButtonItem></PanelSectionRow>
           )}
           {/* 610 / 615 are no longer offered (owner, 2026-12-02): a return only to the 620 build an update replaced */}
           {tr.current === "main" && !!tr.back && /^620\./.test(tr.back) && tr.back !== tr.main && (
@@ -1625,7 +1652,7 @@ function Classic() {
           {undervoltRows()}
               </>}
           {perfRows()}
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={async () => { if (drv) setDrv(null); else await loadDrv(); }}>{drv ? "▾" : "▸"} Driver Lab</ButtonItem></PanelSectionRow>
+              {tr?.current !== "gtx10" && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={async () => { if (drv) setDrv(null); else await loadDrv(); }}>{drv ? "▾" : "▸"} Driver Lab</ButtonItem></PanelSectionRow>}
               {drv && <>
           {driverLabRows()}
               </>}
@@ -1723,7 +1750,7 @@ function Classic() {
             <PanelSectionRow><ToggleField label="Keep the TV off during Steam Link and Moonlight streams" description={"Off by default. A Home press sent from Steam Link or Moonlight wakes the TV like a press on the device. While a stream runs, Valve's CEC service is paused, so nothing turns the TV on; it comes back when the stream ends."} checked={!!trm?.stream_no_wake} onChange={(v) => run(async () => { const r = await setTvOption("stream_no_wake", v); setTrm(await getTvRemote()); return r; })} /></PanelSectionRow>
           </>)}
           {trm?.cec_here && trm?.cec_hint && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{`Your TV: ${trm.cec_hint}. Without it the TV answers but ignores TV on, input and volume over CEC.`}</div></PanelSectionRow>}
-          {(trm?.nv_cec?.nvidia && !nvb) && <PanelSectionRow><ToggleField label="NVIDIA CEC (DisplayPort adapter)" description={`Off by default. Lets the NVIDIA card carry HDMI-CEC through a CEC-capable DisplayPort-to-HDMI adapter (EGPU Buddy's patched driver), so "TV remote (CEC)" works on NVIDIA too. Takes effect the next time the eGPU is plugged in.${trm?.nv_cec?.loaded ? " Active now." : ""}${trm?.nv_cec?.rebuild === "running" ? " Driver rebuild running…" : trm?.nv_cec?.rebuild === "done" ? " Driver rebuilt with CEC." : trm?.nv_cec?.rebuild === "failed" ? " The driver rebuild failed: see /var/log/egpu-driver-rebuild.log." : ""}`} checked={!!trm?.nv_cec?.on} onChange={setNvCec} /></PanelSectionRow>}
+          {(trm?.nv_cec?.nvidia && !nvb && tr?.current !== "gtx10") && <PanelSectionRow><ToggleField label="NVIDIA CEC (DisplayPort adapter)" description={`Off by default. Lets the NVIDIA card carry HDMI-CEC through a CEC-capable DisplayPort-to-HDMI adapter (EGPU Buddy's patched driver), so "TV remote (CEC)" works on NVIDIA too. Takes effect the next time the eGPU is plugged in.${trm?.nv_cec?.loaded ? " Active now." : ""}${trm?.nv_cec?.rebuild === "running" ? " Driver rebuild running…" : trm?.nv_cec?.rebuild === "done" ? " Driver rebuilt with CEC." : trm?.nv_cec?.rebuild === "failed" ? " The driver rebuild failed: see /var/log/egpu-driver-rebuild.log." : ""}`} checked={!!trm?.nv_cec?.on} onChange={setNvCec} /></PanelSectionRow>}
           {vramRows()}
         </PanelSection>
       )}
@@ -1946,10 +1973,14 @@ const PARTS: Record<PartId, (c: Buddy, open: Open) => ReactNode> = {
           onChange={(o) => { const v = String(o.data); if (v) showModal(<ConfirmModal strTitle={`Install ${v}?`} strDescription={`EGPU Buddy ${v} replaces ${vers.installed}: system files and plugin. The NVIDIA driver is not changed. Takes a minute or two; the plugin reloads.`} strOKButtonText="Install" strCancelButtonText="Cancel" onOK={() => c.run(() => installVersion(v))} />); }} />}
         {su?.slow_build && <div style={{ ...SMALL, marginTop: "8px" }}>After a SteamOS update EGPU Buddy carries its Game Mode fixes over by itself (about 10-15 minutes after the next start).</div>}</Sec>
       {tr?.available && <Sec title="NVIDIA driver">
-        <Field label="Running now" description={`Main driver: ${tr.main}`} focusable>{tr.installed || "not installed"}</Field>
-        {(tr.current !== "main" || tr.main_update) && <Act label="Main driver" desc="Built on this device, 10-20 minutes. The current one comes back by itself if it fails"><Btn disabled={drvWait} onClick={c.askMain}>Switch to {tr.main}</Btn></Act>}
-        {tr.beta_ready && tr.current !== "beta" ? <Act label="Beta driver" desc="NVIDIA's newest with EGPU Buddy's patches. Not tested by EGPU Buddy yet"><Btn disabled={drvWait} onClick={c.askBeta}>Try {tr.beta_ready}</Btn></Act>
+        <Field label="Running now" description={tr.current === "gtx10" ? "The GTX 10 series driver (testing). NVIDIA CEC and the Driver Lab need the main driver" : `Main driver: ${tr.main}`} focusable>{tr.installed || "not installed"}</Field>
+        <Field label="Supported cards" description={`GTX 10 with driver ${tr.gtx10} (testing)`} focusable>{SERIES}</Field>
+        {tr.fit && (tr.fit === "unsupported" ? <Field label="Connected card" focusable>Not supported</Field>
+          : <Act label={fitLine(tr)} desc="Built on this device, 10-20 minutes. The current one comes back by itself if it fails"><Btn disabled={drvWait} onClick={() => fitDialog(tr, undefined, c.run)}>Install</Btn></Act>)}
+        {(tr.current !== "main" || tr.main_update) && !tr.fit && !(tr.current === "gtx10" && tr.card) && <Act label="Main driver" desc="Built on this device, 10-20 minutes. The current one comes back by itself if it fails"><Btn disabled={drvWait} onClick={c.askMain}>Switch to {tr.main}</Btn></Act>}
+        {tr.current === "gtx10" || tr.fit ? null : tr.beta_ready && tr.current !== "beta" ? <Act label="Beta driver" desc="NVIDIA's newest with EGPU Buddy's patches. Not tested by EGPU Buddy yet"><Btn disabled={drvWait} onClick={c.askBeta}>Try {tr.beta_ready}</Btn></Act>
           : <Field label="Beta driver" description={tr.current === "beta" ? "In use now" : tr.beta ? `NVIDIA ${tr.beta} was found; ${tr.beta_class === "A" ? "it is being prepared" : tr.beta_class === "B" ? "it needs a review by hand" : "the patches do not carry over yet"}` : tr.watch ? "NVIDIA is checked for a newer driver every day" : "Driver Lab (below, under Lab) can check for a newer driver every day"} focusable>{tr.beta_now || tr.beta || "None"}</Field>}
+        {tr.current === "gtx10" && !!tr.back && !tr.fit && <Act label="Previous driver" desc="For RTX and GTX 16 cards. Put back without a download, a few minutes"><Btn disabled={!!tr.running || c.gameUp || !s?.game_mode} onClick={c.askBack}>Return to {tr.back}</Btn></Act>}
         {tr.current === "main" && !!tr.back && /^620\./.test(tr.back) && tr.back !== tr.main && <Act label="Previous driver" desc="Put back without a download, a few minutes"><Btn disabled={!!tr.running || c.gameUp || !s?.game_mode} onClick={c.askBack}>Return to {tr.back}</Btn></Act>}
         {tr.log && <Act label="Driver log"><Btn onClick={() => c.setLogOpen(c.logOpen === "trial" ? "" : "trial")}>{c.logOpen === "trial" ? "Hide" : "Show"}</Btn></Act>}
         {tr.log && c.logOpen === "trial" && <Log text={tr.log} />}</Sec>}</>); },
@@ -1981,7 +2012,7 @@ const MORES: Record<MoreId, (c: Buddy, open: Open) => ReactNode> = {
         <ToggleField label="TV control over the network" description={`Choosing the TV turns it on and picks the ${gpu}'s input. LG webOS TVs for now`} checked={!!tv?.enabled} onChange={(v) => c.run(() => setTvControl(v))} />
         {tv?.enabled && <Act label="Paired TV" desc={tv.paired.length ? tv.paired.join(", ") : "None yet. Choose Allow on the TV when it asks"}><Btn onClick={() => { c.setMsg("Choose Allow on the TV's prompt…"); c.run(pairTv); }}>{tv.paired.length ? "Pair again" : "Find and pair"}</Btn></Act>}
         {(trm?.cec_here || trm?.cec_remote) && <ToggleField label="TV remote through the cable (CEC)" description={trm?.cec_here && trm.cec_hint ? `Your TV: ${trm.cec_hint}` : "Volume, mute and input. Based on cec-mote by xXJSONDeruloXx"} checked={!!trm?.cec_remote} onChange={tvOpt(c, "cec_remote")} />}
-        {trm?.nv_cec?.nvidia && !nvb && <ToggleField label="NVIDIA CEC" description={`Needs a DisplayPort-to-HDMI adapter that supports CEC. Used the next time the eGPU is plugged in.${trm.nv_cec.loaded ? " Active now." : ""}${trm.nv_cec.rebuild === "running" ? " Driver rebuild running…" : trm.nv_cec.rebuild === "failed" ? " The driver rebuild failed: send a support report." : ""}`} checked={!!trm.nv_cec.on} onChange={c.setNvCec} />}</Sec>
+        {trm?.nv_cec?.nvidia && !nvb && c.tr?.current !== "gtx10" && <ToggleField label="NVIDIA CEC" description={`Needs a DisplayPort-to-HDMI adapter that supports CEC. Used the next time the eGPU is plugged in.${trm.nv_cec.loaded ? " Active now." : ""}${trm.nv_cec.rebuild === "running" ? " Driver rebuild running…" : trm.nv_cec.rebuild === "failed" ? " The driver rebuild failed: send a support report." : ""}`} checked={!!trm.nv_cec.on} onChange={c.setNvCec} />}</Sec>
       {(tv?.enabled || trm?.cec_remote || trm?.off_at_poweroff) && <Sec title="Turn the TV off">
         {(tv?.enabled || trm?.cec_remote) && !nvb && <ToggleField label="At Safe Detach" description="Not on a cable pull" checked={!!trm?.off_at_detach} onChange={tvOpt(c, "off_at_detach")} />}
         <ToggleField label="When the device powers off" description="Not on a restart" checked={!!trm?.off_at_poweroff} onChange={tvOpt(c, "off_at_poweroff")} /></Sec>}
@@ -1997,7 +2028,7 @@ const MORES: Record<MoreId, (c: Buddy, open: Open) => ReactNode> = {
       {lab.master && <><Go label="Game experiments" desc="For all games or for one game" note={n ? `${n} on` : "None on"} onClick={() => open("experiments")} />
         {!c.xg && <Go label="Undervolt" desc="The same speed with less power and heat" onClick={() => open("undervolt")} />}
         <Go label="Performance Lab" desc="Records 60 seconds of a game so you can compare changes" note={lab.perf?.runs?.length ? `${lab.perf.runs.length}` : undefined} onClick={() => open("perf")} />
-        <Go label="Driver Lab" desc="Checks whether EGPU Buddy's patches work with newer drivers" onClick={() => open("driver")} /></>}</Sec>}
+        {c.tr?.current !== "gtx10" && <Go label="Driver Lab" desc="Checks whether EGPU Buddy's patches work with newer drivers" onClick={() => open("driver")} />}</>}</Sec>}
     {nvidia && c.vram?.available && <PanelSection title="Driver test">{c.vramRows()}</PanelSection>}
     {!c.nvb && <Sec title="Connection"><ToggleField label="USB4 link speed" description="Shows the speed on Overview and warns about a slow cable or port" checked={!!ad?.usb4} onChange={(v) => c.run(() => setAddon("usb4", v))} /></Sec>}</>); },
   help: (c) => (<><PanelSection title="Support report">{c.reportRows()}</PanelSection>{c.mm?.available && <PanelSection title="Find the cause">{c.modRows()}</PanelSection>}

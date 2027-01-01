@@ -89,6 +89,8 @@ say where it came from.
 
 ## The hot-unplug-safe driver
 
+- **AUR `nvidia-580xx-utils` maintainers** — the GTX 10 series driver recipe (packaging/nvidia-legacy-580) uses their fixes for
+  NVIDIA 580 (patches 101, 102, 103, 105: modeset default, cursor crash, kernel 7.4, suspend).
 - **NickNill** — maintainer of the AUR `nvidia-open-egpu` recipe whose PKGBUILD and base patches (110–140) this
   package builds on.
 - **bdandy** — [open-gpu-kernel-modules PR #985](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/985),

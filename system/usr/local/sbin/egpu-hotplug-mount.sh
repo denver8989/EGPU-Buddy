@@ -273,6 +273,18 @@ fi
 /usr/local/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1 || gate_fail "The eGPU kernel parameters are not active. Reboot once, then plug the eGPU in."
 fi
 
+# a card the installed driver cannot run (0.7.334): say which driver it needs instead of loading the wrong one. Anything the
+# check does not know is "ok" and goes on as before; a card that is already running is never stopped here.
+if [ "$(basename "$(readlink -f "/sys/bus/pci/devices/$gpu/driver" 2>/dev/null)")" != nvidia ]; then
+  _fit=$(timeout 10 /usr/local/sbin/egpu-detect --driver-fit "$gpu" 2>/dev/null)
+  case "$_fit" in
+    needs-580*) mkdir -p /var/lib/nvegpu; echo "${_fit#needs-580 }" > /var/lib/nvegpu/gtx10-seen
+      gate_fail "This ${_fit#needs-580 } needs the GTX 10 series driver (580). Open EGPU Buddy in Game Mode, Setup and updates, NVIDIA driver: it installs it for you." ;;
+    needs-main) gate_fail "This card needs the main NVIDIA driver; the GTX 10 series driver is installed. Open EGPU Buddy in Game Mode, Setup and updates, NVIDIA driver: it switches for you." ;;
+    unsupported) gate_fail "This NVIDIA card is not supported. EGPU Buddy runs GTX 10, GTX 16 and RTX 20 or newer cards." ;;
+  esac
+fi
+
 cfg=$(xxd -l4 "/sys/bus/pci/devices/$gpu/config" 2>/dev/null | awk '{print $2$3}')
 if [ "$cfg" = "ffffffff" ] || [ "$(cat /sys/bus/pci/devices/$gpu/current_link_width 2>/dev/null)" = "63" ]; then
   log "GPU $gpu is a ZOMBIE (cfg=$cfg) — refusing to poke (needs a physical replug). exit"

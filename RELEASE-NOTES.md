@@ -1,3 +1,13 @@
+0.7.334 — GTX 10 series cards (testing), and a clear message when a card needs another driver.
+
+- New: GTX 10 series cards get their own NVIDIA driver (580). Connect the card in Game Mode and EGPU Buddy offers to install it; if it does not come up, your current driver comes back by itself. (GTX 10 series only.)
+- New: a card that does not fit the installed driver gets a message with a one-press fix, in both directions. (NVIDIA.)
+- New: the NVIDIA driver section lists the supported cards. (NVIDIA.)
+- Updates never change your driver. RTX and GTX 16 cards stay on the one they have.
+- Not on the GTX 10 driver: NVIDIA CEC, the VRAM test patch and the Driver Lab.
+- Tested: the driver builds on CachyOS and for Bazzite, and the switch and the way back in a simulation. Not tested yet: a real GTX 10 card, and building it on a SteamOS device.
+- Thanks to the AUR nvidia-580xx-utils maintainers, whose fixes the GTX 10 driver uses.
+
 0.7.333 — New look for the Decky plugin, and Decky repairs itself on stable Steam too.
 
 - New: the basics stay in the side panel, everything else is on full pages with five tabs, usable with the controller. You are asked once after the update. "New look" at the bottom of the side panel switches back any time. (Every graphics card and system.)

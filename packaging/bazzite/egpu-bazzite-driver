@@ -176,11 +176,13 @@ build(){ # one build at a time (install, boot, prebuild timer)
   [ "$mode" = conflict ] && { say "this Bazzite image has NVIDIA's driver $(host_nv); the patched driver is $PV. Use Bazzite's handheld image without NVIDIA (bazzite-deck): this project installs its own driver there"; return 3; }
   command -v podman >/dev/null || { say "podman is missing"; return 4; }
   if built; then say "patched driver for $K already built"; return 0; fi
-  mkdir -p "$W"; local src="NVIDIA-kernel-module-source-$PV.tar.xz" sum
+  mkdir -p "$W/src"; local src="NVIDIA-kernel-module-source-$PV.tar.xz" sum url=https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source
+  # the GTX 10 series driver (580): built from NVIDIA's installer itself, the same file the libraries come from
+  case "$PV" in 580.*) src="src/NVIDIA-Linux-x86_64-$PV.run"; url="https://download.nvidia.com/XFree86/Linux-x86_64/$PV" ;; esac
   sum=$(sed -n "s/^sha256sums=('\([0-9a-f]*\)'.*/\1/p" "$PKG/PKGBUILD")
   if ! { [ -s "$W/$src" ] && [ "$(sha256sum "$W/$src" | cut -d' ' -f1)" = "$sum" ]; }; then
     say "downloading NVIDIA's module source $PV"
-    if ! { curl -fsSL --retry 3 -o "$W/$src.part" "https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/$src" \
+    if ! { curl -fsSL --retry 3 -o "$W/$src.part" "$url/${src##*/}" \
            && [ "$(sha256sum "$W/$src.part" | cut -d' ' -f1)" = "$sum" ]; }; then
       drop "$W/$src.part"; say "NVIDIA source download failed or did not match its checksum"; return 5; fi
     mv "$W/$src.part" "$W/$src"
