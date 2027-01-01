@@ -4,6 +4,12 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2027-01-01: PR #23 (Labaman) reviewed, NOT merged, waiting for their changes
+- Stale "Safe to unplug" + SteamOS Return to Gaming Mode for AMD / Intel. Merges on 0.7.338, 190 tests + both SteamOS simulations pass.
+- Asked on the PR for two missing routes (simulated, still stuck on the desktop): cable pull on the desktop (`surprise)` pins after removing generic-attached); attached in Game Mode -> desktop -> failed Safe Detach (no generic-attach-session). Merge + release (credit Labaman) only after that and with the owner's OK.
+- egpu-desktop-display-autostart.sh is Hidden=true, never runs: not a cause. NVIDIA on SteamOS (not ROG Ally) probably has the cable-pull problem too: read only, untested, not mentioned on the PR.
+- Owner's device: gm-status.json still says FAILED "Game Mode did not restart" (not looked into).
+
 ## 2027-01-01 15:20: 0.7.338 RELEASED (owner OK). Owner's device still runs 0.7.337 with the port corrected by hand; desktop on the TV only
 - Owner switched Game Mode -> desktop, TV black: pairing said HDMI_3, cable is in HDMI 4 (EDID physical address 4.0.0.0, TV: HDMI_4 connected). `egpu-screen` read "other-input", so the TV was left out of the desktop (exact step not in any log). Fixed on the device: saved port HDMI_4 (backup /var/lib/nvegpu/screen-net.json.bak-hdmi3), TV enabled, ultrawide left on.
 - Fix: egpu-screen `_input()` takes the EDID's port when the TV confirms it; tests/test_tv_port.py; tried on the real TV with a copy of the pairing.
