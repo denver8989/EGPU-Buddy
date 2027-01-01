@@ -4,7 +4,7 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
-## 2027-01-01 15:20: 0.7.338 PREPARED, committed locally, NOT released (owner said yes to the fix; release needs their OK)
+## 2027-01-01 15:20: 0.7.338 RELEASED (owner OK). Owner's device still runs 0.7.337 with the port corrected by hand; desktop on the TV only
 - Owner switched Game Mode -> desktop, TV black: pairing said HDMI_3, cable is in HDMI 4 (EDID physical address 4.0.0.0, TV: HDMI_4 connected). `egpu-screen` read "other-input", so the TV was left out of the desktop (exact step not in any log). Fixed on the device: saved port HDMI_4 (backup /var/lib/nvegpu/screen-net.json.bak-hdmi3), TV enabled, ultrawide left on.
 - Fix: egpu-screen `_input()` takes the EDID's port when the TV confirms it; tests/test_tv_port.py; tried on the real TV with a copy of the pairing.
 - Also seen, not looked into: 15:04 the switch to desktop also triggered a Game Mode restart (hotplug-mount, "switch: restarting"), the desktop came up anyway; one gamescope-shdr segfault in libnvidia-eglcore at that moment.
