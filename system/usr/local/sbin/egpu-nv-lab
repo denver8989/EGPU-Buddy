@@ -115,13 +115,14 @@ def _summary(path):
     ft, fps = num("frametime"), num("fps")
     if not ft: return None
     avg = lambda v: round(sum(v) / len(v), 1) if v else None
+    mean = sum(fps) / len(fps) if fps else 0   # once, not per frame: with five recordings that took 4 seconds
     p99 = ft[min(len(ft) - 1, int(len(ft) * 0.99))]
     return {"file": os.path.basename(path), "game": os.path.basename(path).rsplit("_", 2)[0],
             "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(path))), "frames": len(ft),
             "fps": round(1000 * len(ft) / sum(ft), 1), "low1": round(1000 / p99, 1), "p99_ms": round(p99, 1),
             "gpu_load": avg(num("gpu_load")), "clock": avg(num("gpu_core_clock")), "power": avg(num("gpu_power")),
             "temp": avg(num("gpu_temp")),
-            "fps_cv": round((sum((x - sum(fps) / len(fps)) ** 2 for x in fps) / len(fps)) ** 0.5 / (sum(fps) / len(fps)), 3) if fps and sum(fps) else None}
+            "fps_cv": round((sum((x - mean) ** 2 for x in fps) / len(fps)) ** 0.5 / mean, 3) if mean else None}
 
 # --- Performance Lab diagnosis -----------------------------------------------------------------------------------
 # While a recording is armed a sampler (egpu-nv-lab _sample, its own user unit) reads every second what MangoHud does
