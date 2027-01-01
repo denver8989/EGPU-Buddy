@@ -1,3 +1,10 @@
+0.7.336 — SteamOS stays read-only during installs and updates.
+
+- Improved: on SteamOS, EGPU Buddy's own programs now live in a folder that system updates keep, and SteamOS no longer has to be unlocked to install or update. The first update from an older version may still unlock it once. (SteamOS, every graphics card.)
+- Improved: the repair after a SteamOS update also notices missing settings files, and the plugin says so when the folder's permissions are wrong. (SteamOS.)
+- Tested by Labaman on a Legion Go S with an AMD eGPU, including a real SteamOS update. NVIDIA on SteamOS: install, update, repair and uninstall in a simulation only, not on a device yet.
+- Thanks to [Labaman](https://github.com/Labaman) for [PR #22](https://github.com/denver8989/EGPU-Buddy/pull/22).
+
 0.7.335 — Fixes the 0.7.334 install stopping before the end.
 
 - Fixed: installing or updating to 0.7.334 stopped near the end and reported a failure unless a GTX 10 series card had been connected before. Installing 0.7.335 completes it. (NVIDIA, every system.)

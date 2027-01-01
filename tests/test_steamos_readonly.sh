@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Run only inside an isolated mount, PID and network namespace.
+# Run only inside an isolated mount, PID and network namespace.   test_steamos_readonly.sh [amd|nvidia]: the install under test
 set -eu
+brand=${1:-amd}
 cd "$(dirname "$0")/.."
 for layout in clean legacy; do
   local_mount=(--tmpfs /usr/local --remount-ro /usr/local)
   if [ "$layout" = legacy ]; then local_mount=(--ro-bind "$PWD/system/usr/local" /usr/local); fi
   bwrap --unshare-all --die-with-parent --uid 0 --gid 0 --clearenv \
-  --tmpfs /usr --ro-bind /usr/bin /usr/bin --ro-bind /usr/lib /usr/lib --ro-bind /usr/share /usr/share --symlink lib /usr/lib64 --symlink bin /usr/sbin "${local_mount[@]}" --remount-ro /usr --setenv layout "$layout" \
+  --tmpfs /usr --ro-bind /usr/bin /usr/bin --ro-bind /usr/lib /usr/lib --ro-bind /usr/share /usr/share --symlink lib /usr/lib64 --symlink bin /usr/sbin "${local_mount[@]}" --remount-ro /usr --setenv layout "$layout" --setenv brand "$brand" \
   --symlink usr/bin /bin --symlink usr/bin /sbin --symlink usr/lib /lib --symlink usr/lib /lib64 \
   --dev /dev --proc /proc --tmpfs /opt --ro-bind "$PWD" /src --chdir /src \
   --setenv PATH /mock:/usr/bin --setenv HOME /home/deck --setenv USER deck \
@@ -18,7 +19,9 @@ echo 'deck:x:0:' >/etc/group
 for cmd in systemctl systemd-run udevadm modprobe lspci boltctl logger pacman-key pkill chown; do
   ln -s /usr/bin/true /mock/$cmd
 done
-ln -s /usr/bin/false /mock/pacman
+# SteamOS has gamescope installed and nothing else the installer asks about
+printf '#!/bin/bash\ncase "$*" in "-Q gamescope") echo "gamescope 3.16.31-1";; *) exit 1;; esac\n' >/mock/pacman
+chmod +x /mock/pacman
 printf '#!/bin/bash\nif [ "$*" = "-nu 1000" ]; then echo deck; else exec /usr/bin/id "$@"; fi\n' >/mock/id
 printf '#!/bin/bash\ncp "/tmp/release/${4##*/}" "$3"\n' >/mock/curl
 chmod +x /mock/{id,curl}
@@ -56,12 +59,12 @@ install_buddy(){
   bash install.sh --check "$1" </dev/null | grep -Fx '0 file(s) differ or are missing'
 }
 ln -s /usr/bin/false /mock/mountpoint
-if bash install.sh --amd </dev/null >/tmp/refused 2>&1; then exit 1; else test "$?" -eq 22; fi
+if bash install.sh --$brand </dev/null >/tmp/refused 2>&1; then exit 1; else test "$?" -eq 22; fi
 grep -q 'needs a writable' /tmp/refused
 test ! -e "$prefix"
 rm /mock/mountpoint
 ln -s /usr/local /etc/udev
-if bash install.sh --amd </dev/null >/tmp/refused 2>&1; then exit 1; fi
+if bash install.sh --$brand </dev/null >/tmp/refused 2>&1; then exit 1; fi
 grep -q 'Unsafe SteamOS file or backup destination' /tmp/refused
 test ! -e "$helper"
 unlink /etc/udev
@@ -77,7 +80,7 @@ mkdir -p /etc/nv-egpu-buddy
 echo nv-gpu-buddy >/etc/nv-egpu-buddy/track
 (. packaging/buddy-paths.sh; test "$BUDDY_PREFIX" = /usr/local)
 rm /etc/nv-egpu-buddy/track
-install_buddy --amd
+install_buddy --$brand
 python3 -B - <<'PYTHON'
 import asyncio, os, runpy
 from unittest.mock import Mock
@@ -113,7 +116,7 @@ grep -q '"state":"ok"' /run/nvegpu/update-status.json
 grep -qx "$ver" /etc/nv-egpu-buddy/version
 grep -qx egpu-stale "$helper".bak-egpu-buddy-*
 test -z "$(find /usr/local -name '*.bak-egpu-buddy-*' -print -quit)"
-bash install.sh --check --amd </dev/null | grep -Fx '0 file(s) differ or are missing'
+bash install.sh --check --$brand </dev/null | grep -Fx '0 file(s) differ or are missing'
 keep=/etc/atomic-update.conf.d/egpu-buddy.conf
 watch=/etc/systemd/system/egpu-dm-watch.path
 # Simulate the SteamOS keep rules for the files in Buddy's payload.
@@ -139,7 +142,7 @@ test -f "$watch" || { echo "Selfheal missed the login watcher"; exit 1; }
 grep -qx -- --check /tmp/kernel-calls
 if grep -qx -- --apply /tmp/kernel-calls || grep -q 'repair done' /tmp/after-update.log; then exit 1; fi
 cp /tmp/kernel-helper "$kc"
-bash install.sh --check --amd </dev/null | grep -Fx '0 file(s) differ or are missing'
+bash install.sh --check --$brand </dev/null | grep -Fx '0 file(s) differ or are missing'
 for missing in "$watch" "$keep"; do
   rm "$missing"
   bash "$payload/selfheal.sh" > /tmp/repair.log
@@ -147,7 +150,7 @@ for missing in "$watch" "$keep"; do
   test -f "$watch"
   grep -Fxq "$watch" "$keep"
 done
-bash install.sh --check --amd </dev/null | grep -Fx '0 file(s) differ or are missing'
+bash install.sh --check --$brand </dev/null | grep -Fx '0 file(s) differ or are missing'
 rm "$helper" "$prefix/sbin/egpu-hotplug-mount.sh"
 bash "$payload/selfheal.sh"
 test -x "$helper"
@@ -169,6 +172,6 @@ else
   install_buddy --nvidia
   grep -qx nvidia /etc/nv-egpu-buddy/gpu-vendor
 fi
-echo "SteamOS ($layout): install, update, boot repair and uninstall passed"
+echo "SteamOS ($layout): install, update, boot repair and uninstall passed ($brand)"
 SANDBOX
 done
