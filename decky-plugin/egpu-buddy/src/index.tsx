@@ -810,7 +810,9 @@ function useBuddy(modern?: { need: Need[]; full: boolean }) {
   const nvb = s?.track === "nv-gpu-buddy" || su?.track === "nv-gpu-buddy";
   APP_NAME.v = nvb ? "NV GPU Buddy" : "EGPU Buddy";
   const tel = s?.telemetry ?? {};
-  const plMin = Number(tel["power.min_limit"] ?? 100), plMax = Number(tel["power.max_limit"] ?? 320);
+  // the card's own range, never a number of ours; not read yet = no slider
+  const plMin = Math.ceil(Number(tel["power.min_limit"] ?? NaN)), plMax = Math.floor(Number(tel["power.max_limit"] ?? NaN));
+  const plStep = (plMax - plMin) % 5 ? 1 : 5;   // the card's highest value stays reachable
   const plNow = pl ?? Math.round(Number(tel["power.limit"] ?? plMax));
   // laptop-class GPUs (ASUS XG Mobile) report the limits as [N/A]: the dock firmware owns the power, nvidia-smi -pl cannot set it
   const plOk = [plMin, plMax, plNow].every(Number.isFinite) && plMax > plMin;
@@ -1041,12 +1043,12 @@ function useBuddy(modern?: { need: Need[]; full: boolean }) {
             <PanelSection title="Power controls">
               {plOk ? (<>
               <PanelSectionRow>
-                <SliderField label="Power limit (W)" value={plNow} min={plMin} max={plMax} step={5} showValue onChange={setPl} />
+                <SliderField label="Power limit (W)" value={plNow} min={plMin} max={plMax} step={plStep} showValue onChange={setPl} />
               </PanelSectionRow>
               <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && pl === null)} onClick={() => (keepFocus && pl === null) ? undefined : run(() => setPowerLimit(plNow))}>Apply power limit</ButtonItem></PanelSectionRow>
               </>) : (
               <>
-              {!xg && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>This GPU does not take a power limit from the driver (a laptop-class GPU, as in an ASUS XG Mobile): the dock sets its power{xgCap !== null ? ` (cap now ${xgCap} W${Number.isFinite(plMax) ? `, at most ${Math.round(plMax)} W` : ""})` : ""}. Limit its clock instead to lower power and heat.</div></PanelSectionRow>}
+              {!xg && tel.name && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>This GPU does not take a power limit from the driver (a laptop-class GPU, as in an ASUS XG Mobile): the dock sets its power{xgCap !== null ? ` (cap now ${xgCap} W${Number.isFinite(plMax) ? `, at most ${Math.round(plMax)} W` : ""})` : ""}. Limit its clock instead to lower power and heat.</div></PanelSectionRow>}
               {!xg && clkMax > 0 && (<>
               <PanelSectionRow>
                 <SliderField label="Max GPU clock (MHz)" value={clkNow} min={clkMin} max={clkMax} step={15} showValue onChange={setClk} />
@@ -1295,7 +1297,7 @@ function useBuddy(modern?: { need: Need[]; full: boolean }) {
     drvPick, setDrvPick, perGame, setPerGame, labScope, setLabScope, loadDrv, vers, setVers, pickVer, setPickVer, tpad, setTpad, ad, setAd, mm, setMm,
     usb4, setUsb4, report, setReport, share, setShare, gr, setGr, sui, setSui, lpad, setLpad, gk, setGk, shaders, setShaders, awake, setAwake, tr, setTr,
     staleChecked, s, setS, scr, setScr, msg, setMsg, busyNow, setBusy, busy, pl, setPl, off, setOff, clk, setClk, pt, setPt, xoff, setXoff, intro,
-    setIntro, introAsked, refresh, vend, gameUp, keepFocus, lock, running, run, gear, nvb, tel, plMin, plNow, plOk, xg, xgCap, clkMax, xgTop, xgLive,
+    setIntro, introAsked, refresh, vend, gameUp, keepFocus, lock, running, run, gear, nvb, tel, plMin, plStep, plNow, plOk, xg, xgCap, clkMax, xgTop, xgLive,
     ptNow, xoffNow, lightOn, introTimer, endIntro, lightFx, clkNow, controlsOk, egpuMounted, tvWakes, askUninstall, WHAT, withConflictCheck,
     withKernelAsk, confirmInstall, confirmInstallNow, driverMissing, behind, needsInstall, updateReady, installFor, installClick, noticeRows, reportRows,
     xgRows, powerRows, shaderRows, presetRows, labRows, labScreenRows, undervoltRows, perfRows, driverLabRows, modRows, vramRows, askAttach, askDetach,
@@ -1940,7 +1942,7 @@ const PARTS: Record<PartId, (c: Buddy, open: Open) => ReactNode> = {
           : <div style={SMALL}>{amd ? "No AMD eGPU attached: its power limit and readings show here when it is." : "Loading…"}</div>}</Sec>
       : c.controlsOk && c.plOk && !c.xg ? <Sec title="Power and clocks">
         <Stats items={[["Power", tel["power.draw"] ? `${Math.round(Number(tel["power.draw"]))} W` : ""], ["Temperature", tel["temperature.gpu"] ? `${tel["temperature.gpu"]} °C` : ""], ["Core clock", tel["clocks.gr"] ? `${tel["clocks.gr"]} MHz` : ""], ["Fan", Number.isFinite(Number(tel["fan.speed"] || NaN)) ? `${tel["fan.speed"]} %` : ""]]} />
-        <SliderField label="Power limit (W)" description="Less power means less heat and noise" value={c.plNow} min={c.plMin} max={c.plMax} step={5} showValue onChange={c.setPl} />
+        <SliderField label="Power limit (W)" description="Less power means less heat and noise" value={c.plNow} min={c.plMin} max={c.plMax} step={c.plStep} showValue onChange={c.setPl} />
         <SliderField label="Core clock offset (MHz)" value={c.off} min={-300} max={300} step={15} showValue onChange={c.setOff} />
         <Act label="Changes" desc="Nothing changes until you press Apply"><Btn onClick={() => c.run(async () => { const x = await setPowerLimit(c.plNow); if (!x.ok) return x; const y = await setCoreOffset(c.off); return y.ok ? { ok: true, message: `${x.message} ${y.message}` } : y; })}>Apply</Btn>
           <Btn onClick={() => { c.setOff(0); c.setPl(null); c.setClk(null); c.run(resetClocks); }}>Reset clocks</Btn></Act></Sec>

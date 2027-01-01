@@ -1,3 +1,10 @@
+0.7.340 — The power limit now follows your own card.
+
+- Fixed: EGPU Buddy only accepted power limits from 100 to 320 W, whatever the card. The slider and the limit now use the card's own lowest and highest value. (NVIDIA; in the desktop app also AMD.)
+- Fixed: asking for more or less than the card allows now tells you the card's range.
+- Tested on an RTX 5060 Ti (150 to 180 W). Cards that allow more than 320 W: in a simulation only.
+- Thank you to dragneel for the report.
+
 0.7.339 — "Return to Gaming Mode" works again on SteamOS with an AMD or Intel eGPU.
 
 - Fixed: with the eGPU connected on the desktop, "Return to Gaming Mode" could bring the desktop back instead. The same after a Safe Detach or a pulled cable. (SteamOS, AMD and Intel eGPUs.)

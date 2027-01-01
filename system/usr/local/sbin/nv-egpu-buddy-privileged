@@ -966,11 +966,14 @@ json.dump(d,open(p,"w"))' /var/lib/nvegpu/touchpad.json "$_tp_k" "$_tp_v"
   set-gpu-power-limit)
     [ "$#" -eq 1 ] || die "set-gpu-power-limit requires one argument (Watts)"
     limit=$1
-    if [[ ! "$limit" =~ ^[0-9]+$ ]] || [ "$limit" -lt 100 ] || [ "$limit" -gt 320 ]; then
-      die "invalid power limit: $limit (must be between 100 and 320)" 2
-    fi
+    [[ "$limit" =~ ^[1-9][0-9]{0,3}$ ]] || die "invalid power limit: $limit" 2
     require_gpu_alive "set-gpu-power-limit"
-    nvidia-smi -pl "$limit"
+    # the range is this card's own, read from its driver: no number of ours (a fixed 100-320 W refused cards that allow more or less)
+    _pr=$(nvidia-smi -i "$GPU" --query-gpu=power.min_limit,power.max_limit --format=csv,noheader,nounits 2>/dev/null | tr -d ' ') || true
+    [[ "$_pr" =~ ^[0-9]+(\.[0-9]+)?,[0-9]+(\.[0-9]+)?$ ]] || die "this GPU does not take a power limit from the driver" 2
+    awk -v w="$limit" -v r="$_pr" 'BEGIN{split(r,a,","); exit !(w+0>=a[1]+0 && w+0<=a[2]+0)}' ||
+      die "this card takes a power limit from ${_pr%,*} to ${_pr#*,} W (asked: $limit W)" 2
+    nvidia-smi -i "$GPU" -pl "$limit"
     ;;
   xgm-intro-seen)
     # the XG Mobile intro animation (/usr/local/share/egpu-buddy/xgm-intro.*) was shown in the desktop app or the plugin

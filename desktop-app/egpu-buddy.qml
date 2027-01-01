@@ -155,7 +155,7 @@ ApplicationWindow {
             if (on && xg && xgm.intro_seen_desktop !== true && !introShowing && !introDone) introShowing = true
             if (on && xg && !offTouched) { coreOff.value = +((xgm.offset || [0, 0])[0]); memOff.value = +((xgm.offset || [0, 0])[1]) }
             if (on && clkMax > 0 && !clkTouched) { clkSl.to = clkMax; clkSl.value = +(g.clock_limit || 0) || clkMax }
-            if (on && !sliderTouched) { pl.from = Math.max(100, Math.round(+g["power.min_limit"] || 100)); pl.to = Math.min(320, Math.round(+g["power.max_limit"] || 320)); pl.value = Math.round(+g["power.limit"] || pl.to) }
+            if (on && plOk && !sliderTouched) { pl.from = Math.ceil(+g["power.min_limit"]); pl.to = Math.floor(+g["power.max_limit"]); pl.value = Math.round(+g["power.limit"]) }   // the card's own range
             var d = r.detach, gm = r.gm, present = r.present && r.track !== "nv-gpu-buddy", l = r.last
             var staleDesktop = present && d && d.state === "SAFE_COMPLETE"
             var staleGame = present && gm && (gm.state === "SAFE_COMPLETE" || gm.state === "DETACHED")
@@ -924,9 +924,9 @@ ApplicationWindow {
             }
             RowLayout { Layout.fillWidth: true; spacing: 10; visible: !win.on || win.plOk
                 Label { text: "Power limit" }
-                Slider { id: pl; Layout.fillWidth: true; from: 100; to: 320; stepSize: 5; value: 320; enabled: win.on; onMoved: win.sliderTouched = true }
+                Slider { id: pl; Layout.fillWidth: true; from: 0; to: 1; stepSize: 5; enabled: win.on && win.plOk;   /* range: the card's own, set when it is read */ onMoved: win.sliderTouched = true }
                 Label { text: win.on ? Math.round(pl.value) + " W" : "– W"; Layout.preferredWidth: 60; horizontalAlignment: Text.AlignRight }
-                Button { text: "Apply"; enabled: win.on; opacity: enabled ? 1 : 0.4; onClicked: { win.act("power-limit", { watts: Math.round(pl.value) }); win.sliderTouched = false } }
+                Button { text: "Apply"; enabled: win.on && win.plOk; opacity: enabled ? 1 : 0.4; onClicked: { win.act("power-limit", { watts: Math.round(pl.value) }); win.sliderTouched = false } }
                 Button { text: "Reset clocks"; visible: win.nl; enabled: win.on; onClicked: { win.clkTouched = false; win.ptTouched = false; win.offTouched = false; win.act("reset-clocks") } }
             }
             Button { text: "Reset clocks"; visible: win.nl && win.on && (win.xg || !win.plOk); Layout.alignment: Qt.AlignLeft; onClicked: { win.clkTouched = false; win.ptTouched = false; win.offTouched = false; win.act("reset-clocks") } }

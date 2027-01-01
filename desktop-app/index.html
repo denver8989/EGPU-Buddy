@@ -36,7 +36,7 @@ select{background:var(--surface2);color:var(--text);border:1px solid var(--borde
 <div class="st">Power</div>
 <div class="msg" id="pl-note" style="display:none">This GPU does not take a power limit from the driver (a laptop-class GPU, as in an ASUS XG Mobile): the dock sets its power.</div>
 <div class="row" id="pt-row" style="display:none"><div class="lab">Power target</div><input type="range" id="pt" min="40" max="115" step="5" value="115"><div class="val" id="pt-v">No target</div><button class="btn" id="pt-apply">Apply</button></div>
-<div class="row" id="pl-row"><div class="lab">Power limit</div><input type="range" id="pl" min="100" max="320" step="5" value="320"><div class="val" id="pl-v">– W</div><button class="btn" id="pl-apply">Apply</button></div>
+<div class="row" id="pl-row"><div class="lab">Power limit</div><input type="range" id="pl" min="0" max="1" step="1" value="0"><div class="val" id="pl-v">– W</div><button class="btn" id="pl-apply">Apply</button></div>
 <div id="xg" style="display:none">
 <div class="st">XG Mobile</div>
 <div class="row"><div class="lab">Fan</div><div class="fans" id="fans"></div></div>
@@ -117,8 +117,8 @@ async function refresh(){let s; try{s=await(await fetch("/api/status")).json()}c
  S("t-pcie",g["pcie.link.gen.current"]?("Gen"+g["pcie.link.gen.current"]+" x"+g["pcie.link.width.current"]):"–");
  S("i-drv",g.driver_version||"—"); S("i-bdf",s.bdf||"—"); S("i-vt",g["memory.total"]?(n(g["memory.total"]/1024,0)+" GB"):"—");
  S("i-disp",(s.displays||[]).map(d=>d.name+(d.enabled?"":" (off)")).join(", ")||"none"); S("i-panel",s.panel_enabled==null?"—":(s.panel_enabled?"on":"off"));
- if(on&&plOk&&!userTouched){const mn=Math.round(+g["power.min_limit"]||100), mx=Math.round(+g["power.max_limit"]||320), cur=Math.round(+g["power.limit"]||mx);
-  $("pl").min=Math.max(100,mn); $("pl").max=Math.min(320,mx); $("pl").value=cur; S("pl-v",cur+" W");}
+ if(on&&plOk&&!userTouched){const mn=Math.ceil(+g["power.min_limit"]), mx=Math.floor(+g["power.max_limit"]), cur=Math.round(+g["power.limit"]);   // the card's own range
+  $("pl").min=mn; $("pl").max=mx; $("pl").value=cur; S("pl-v",cur+" W");}
  $("pl-apply").disabled=!(on&&plOk); $("a-reset").disabled=!on; $("a-detach").disabled=!s.present; $("a-attach").disabled=!!(s.present&&s.driver_loaded);
  const d = s.detach, gm = s.gm, present = s.present && s.track !== "nv-gpu-buddy";
  const staleDesktop = present && d && d.state === "SAFE_COMPLETE";
