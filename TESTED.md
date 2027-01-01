@@ -10,8 +10,8 @@ Lenovo Legion Go 2 (83N1, AMD Ryzen Z2), **SteamOS 3.11** (main channel), kernel
 
 - NVIDIA's 620 driver does not support GTX 10 series cards, so the card did not load on 0.7.333. 0.7.334 added NVIDIA's 580 driver
   for them, with the eGPU patches.
-- **Works:** the card runs on the 580 driver (the tester's word, no support report from the working setup yet).
-- **Found:** picking 1080p on the 4K screen jumped back to 4K. Fixed in 0.7.337, not yet confirmed on this device.
+- **Works:** the card runs on the 580 driver, and games run on it in Game Mode at 1080p 120 Hz (support report on 0.7.339).
+- **Found:** picking 1080p on the 4K screen jumped back to 4K. Fixed in 0.7.337, confirmed by the tester.
 - **Not confirmed yet:** Safe Detach, cable pull, sleep and boot with the eGPU on this driver; other GTX 10 series cards; the 580
   driver on a CachyOS or Bazzite device (it builds for both).
 

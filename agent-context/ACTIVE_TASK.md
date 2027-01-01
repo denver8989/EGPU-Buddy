@@ -4,7 +4,7 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
-## 2027-01-01: 0.7.341 PREPARED, committed locally, NOT pushed or released (needs the owner's OK)
+## 2027-01-01: 0.7.341 being released (owner told me to) | 4K->1080p fix CONFIRMED by dragneel (owner relayed) | owner is away from the eGPU
 - NVIDIA on SteamOS, every handheld: egpu-surprise-recover releases the desktop login pin once the desktop is back after a cable pull (`pin_done`, was ROG Ally / XG Mobile only). Kept when the eGPU is back already, with boot-desktop, on CachyOS and Bazzite. tests/test_cable_pull_pin.py + 6 simulated routes; no real pull on SteamOS.
 
 ## 2027-01-01: 0.7.340 RELEASED (owner: yes)
@@ -26,7 +26,7 @@
 - Fix: egpu-screen `_input()` takes the EDID's port when the TV confirms it; tests/test_tv_port.py; tried on the real TV with a copy of the pairing.
 - Also seen, not looked into: 15:04 the switch to desktop also triggered a Game Mode restart (hotplug-mount, "switch: restarting"), the desktop came up anyway; one gamescope-shdr segfault in libnvidia-eglcore at that moment.
 
-## 2027-01-01 15:00: 0.7.337 = TV fix + 620.85.02 main + 621.73.07 beta + 4K->1080p fix. RELEASED as v0.7.337 (owner: "release now", 2027-01-01), downloads verified. Open: TV off at attach untested; 621.73.07 never ran on a GPU; Bazzite/SteamOS builds of both drivers; dragneel to confirm 1080p
+## 2027-01-01 15:00: 0.7.337 = TV fix + 620.85.02 main + 621.73.07 beta + 4K->1080p fix. RELEASED as v0.7.337 (owner: "release now", 2027-01-01), downloads verified. Open: TV off at attach untested; 621.73.07 never ran on a GPU; Bazzite/SteamOS builds of both drivers
 Owner: "add this fix in and investigate making current beta driver for linux main which i approve now and patching the very latest available linux driver and have it available in beta"; then: add what the driver updates bring to the release notes (done in RELEASE-NOTES.md: NVIDIA's changelog + Vulkan beta notes + our reading of the 620.73.04...620.85.02 source diff). Ask before a test that darkens the TV; never switch the owner's driver without asking.
 - DEVICE TEST 2027-01-01 14:32 (owner said yes): 0.7.337 installed on the owner's device (core,session,decky; driver untouched). Real reconnect run with a PRETENDED slow reading, TV on: one Safe Detach + Attach, TV dark ~80 s, Game Mode back on HDMI-A-1, link 40 Gbps, 620.85.02, no leftover marker. First modprobes right after the rescan said "No such device" (reattach races egpu-hotplug-mount, which then loads it; same at 14:08 before this version). STILL OPEN: the real case (TV off at attach), and the owner looking at the picture. TV is set to no_wake_tv / no_tv_sleep and reported another input: do not power it from here.
 - A. TV fix: `egpu-hdmi-link watch` (started by egpu-gamemode-switch / egpu-hotplug-mount.sh), tests/test_hdmi_link.py; `status` read the real TV right. The reconnect is NOT tested on the device (TV off at attach needed).
