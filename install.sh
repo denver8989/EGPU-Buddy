@@ -781,8 +781,8 @@ fi
 # A GTX 10 series card that was tried before this version knew them: the kernel log has the open driver's refusal. Noted once,
 # so the plugin can offer the 580 driver although the card is not connected right now.
 if [ "$GPU_VENDOR" != amd ] && [ ! -e /var/lib/nvegpu/gtx10-checked ] && ! grep -qx nvidia-legacy-580 /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then
-  _g=$(timeout 30 sudo journalctl _TRANSPORT=kernel --since "-60 days" --no-pager -o cat -g 'NVIDIA GPU .*PCI ID: 10de:1[bcd]' 2>/dev/null | grep -oiE '10de:1[bcd][0-9a-f]{2}' | tail -1)
-  _g=$([ -n "$_g" ] && bash "$ROOT/system/usr/local/sbin/egpu-detect" --driver-fit "${_g#*:}" 2>/dev/null | sed -n 's/^[a-z0-9-]* \(GT.*\)/\1/p')
+  _g=$(timeout 30 sudo journalctl _TRANSPORT=kernel --since "-60 days" --no-pager -o cat -g 'NVIDIA GPU .*PCI ID: 10de:1[bcd]' 2>/dev/null | grep -oiE '10de:1[bcd][0-9a-f]{2}' | tail -1) || true   # nothing found is the normal case (set -e, pipefail)
+  _g=$([ -n "$_g" ] && bash "$ROOT/system/usr/local/sbin/egpu-detect" --driver-fit "${_g#*:}" 2>/dev/null | sed -n 's/^[a-z0-9-]* \(GT.*\)/\1/p') || true   # nothing found is the normal case (set -e, pipefail)
   sudo mkdir -p /var/lib/nvegpu; sudo touch /var/lib/nvegpu/gtx10-checked
   [ -n "$_g" ] && { echo "$_g" | sudo tee /var/lib/nvegpu/gtx10-seen >/dev/null; say "== a $_g was connected before: the plugin offers the GTX 10 series driver for it"; }
 fi

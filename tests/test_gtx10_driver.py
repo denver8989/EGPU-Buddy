@@ -73,5 +73,25 @@ c=$(cat "$R/card"); i=$(cat "$R/installed"); case "$c:$i" in GTX*:620*) echo "ne
         self.assertEqual(self.rd("installed"), "620.73.04"); self.assertFalse((self.r / "var/lib/nvegpu/driver-trial").exists())
 
 
+class InstallerSearch(unittest.TestCase):
+    """install.sh looks for an earlier GTX 10 attempt in the kernel log, under the installer's own shell options: with
+    nothing found the install must go on (0.7.334 stopped there on every other NVIDIA machine)."""
+    MSG = "NVRM: The NVIDIA GPU 0000:06:00.0 (PCI ID: 10de:1b06)\nNVRM: installed in this system is not supported by open"
+
+    def search(self, log, rc):
+        s = (ROOT / "install.sh").read_text(); opts = re.search(r"^set -.*$", s, re.M).group(0)
+        blk = s[s.index('if [ "$GPU_VENDOR" != amd ] && [ ! -e /var/lib/nvegpu/gtx10-checked ]'):s.index("# ---- gamescope built on the device (only when")]
+        with tempfile.TemporaryDirectory() as t:
+            blk = blk.replace("/var/lib/nvegpu", t + "/nv").replace("/etc/nv-egpu-buddy", t + "/etc")
+            p = Path(t, "sudo"); p.write_text(f"#!/bin/bash\n[ \"$1\" = journalctl ] && {{ printf '%s' '{log}'; exit {rc}; }}\nexec \"$@\"\n"); p.chmod(0o755)
+            r = subprocess.run(["bash", "-c", f'{opts}; GPU_VENDOR=nvidia; ROOT="{ROOT}"; say(){{ :; }}\n{blk}\necho END'], capture_output=True, text=True,
+                               env={"PATH": f"{t}:/usr/bin:/bin", "HOME": t})
+            self.assertEqual((r.returncode, r.stdout.strip()[-3:]), (0, "END"), r.stderr); self.assertTrue(Path(t, "nv/gtx10-checked").exists())
+            seen = Path(t, "nv/gtx10-seen"); return seen.read_text().strip() if seen.exists() else ""
+
+    def test_nothing_found(self): self.assertEqual(self.search("", 1), "")
+    def test_found(self): self.assertEqual(self.search(self.MSG, 0), "GTX 1080 Ti")
+
+
 if __name__ == "__main__":
     unittest.main()
