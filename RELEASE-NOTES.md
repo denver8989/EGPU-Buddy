@@ -1,3 +1,9 @@
+0.7.335 — Fixes the 0.7.334 install stopping before the end.
+
+- Fixed: installing or updating to 0.7.334 stopped near the end and reported a failure unless a GTX 10 series card had been connected before. Installing 0.7.335 completes it. (NVIDIA, every system.)
+- GTX 10 series: a GTX 1080 Ti runs on the new driver (one tester, SteamOS). Still in testing.
+- Thanks to [Labaman](https://github.com/Labaman): the install test in [PR #22](https://github.com/denver8989/EGPU-Buddy/pull/22) caught it.
+
 0.7.334 — GTX 10 series cards (testing), and a clear message when a card needs another driver.
 
 - New: GTX 10 series cards get their own NVIDIA driver (580). Connect the card in Game Mode and EGPU Buddy offers to install it; if it does not come up, your current driver comes back by itself. (GTX 10 series only.)
