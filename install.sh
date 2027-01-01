@@ -118,7 +118,7 @@ if [ "$MODE" = install ] && untested=$(bash "$ROOT/system/usr/local/sbin/egpu-de
   sudo mkdir -p /etc/nv-egpu-buddy && sudo touch /etc/nv-egpu-buddy/accepted-untested 2>/dev/null || true
   echo
 fi
-[ "$MODE" != install ] || buddy_check_prefix || exit 1
+[ "$MODE" != install ] || buddy_check_prefix || exit 22
 if [ "$MODE" = install ] && [ "$BUDDY_PREFIX" = /usr/local ] && command -v pacman-key >/dev/null 2>&1 && ! sudo pacman-key --list-keys >/dev/null 2>&1; then
   say "== initialising the pacman keyring (first package operation on this system)"
   { sudo pacman-key --init && sudo pacman-key --populate; } >/dev/null 2>&1 || echo "warning: could not initialise the pacman keyring; package steps will fail"
@@ -192,7 +192,6 @@ fi
 # ---- file map ------------------------------------------------------------------------------------
 in_scope(){ # component gating by path
   case "$1" in
-    system/usr/local/sbin/egpu-legacy-cleanup|system/usr/local/share/egpu-buddy/legacy-steamos.sha256) [ "$BUDDY_PREFIX" = /opt/egpu-buddy ] && want core;;
     system/usr/local/sbin/egpu-conditional-session|system/etc/systemd/system/egpu-conditional-session.service) want bootpolicy;;
     user/.local/bin/egpu-amd-tweaks) [ "$GPU_VENDOR" = amd ] && want core;;   # Adrenaline Settings: the AMD / Intel install only
     user/.local/bin/nv-egpu-gamescope-*|user/.local/lib/*|user/.config/systemd/user/gamescope-session.service.d/*|user/.config/systemd/user/steam-launcher.service.d/*|user/.config/gamescope/*|user/.config/environment.d/*|user/.local/bin/egpu-display-profile.sh|user/.local/bin/egpu-kwin-route.sh) want session;;
@@ -228,6 +227,7 @@ BZX=(); [ "$IS_BAZZITE" = 1 ] && BZX=(
   -e "s#/usr/lib/libnvidia-ml#/usr/lib64/libnvidia-ml#g" -e "s#/usr/lib32/libnvidia-ml#/usr/lib/libnvidia-ml#g"
   -e "s#/usr/lib/gbm/nvidia-drm_gbm\\.so#/usr/lib64/gbm/nvidia-drm_gbm.so#g")
 if [ "$BUDDY_PREFIX" != /usr/local ]; then
+  STX+=(-e '/export PATH=/s|/opt/egpu-buddy/sbin:/opt/egpu-buddy/bin:|&/usr/local/sbin:/usr/local/bin:|g')
   STX+=(-e '/^RequiresMountsFor=.*steamos-egpu-buddy$/s|$| /opt/egpu-buddy|')
   # systemd-run checks the executable before queuing the unit, even with --no-block.
   STX+=(-e 's|RUN+="/usr/bin/systemd-run --no-block /opt/egpu-buddy/|RUN+="/usr/bin/systemd-run --no-block --property=RequiresMountsFor=/opt/egpu-buddy /usr/bin/env /opt/egpu-buddy/|g')

@@ -6,15 +6,9 @@ System services, udev rules and sudoers still live in `/etc`. The plugin and rep
 
 An older updater can unlock the root partition before it starts a newer installer. Use the new installer directly for the first migration. Existing copies in `/usr/local` stay on the old system image. The uninstaller removes the new files and reports old copies in `--verify`. Removing other eGPU tools and managing the built-in NVIDIA track are separate operations and can still unlock the system partition.
 
-Before copying files, the SteamOS installer checks the mapped destinations for redirected paths and writable parent directories. Backups stay beside the installed files under `/opt/egpu-buddy`, `/etc` or the user home. The installer leaves older copies under `/usr/local` alone.
+Before copying files, the SteamOS installer checks the mapped destinations for redirected paths and writable parent directories. Backups stay beside the installed files under `/opt/egpu-buddy`, `/etc` or the user home. Game Mode searches Buddy’s directories before the existing `/usr/local/sbin` and `/usr/local/bin` entries. Decky refreshes helper paths on status checks after boot repair and reports unsafe directory permissions.
 
 The SteamOS keep list includes Buddy’s systemd paths, timers and pacman hooks. Boot repair checks for missing core files under `/etc` even if the version and helpers under `/opt` survived an image update. The optional boot policy and sample hook documentation do not trigger a reinstall.
-
-## Optional cleanup
-
-Decky shows a one-time notice in Game Mode after migration. In Setup & updates, Keep files leaves the old copies in place and keeps removal available. Only confirming Remove old files temporarily disables read-only protection. The cleanup service checks the reviewed selection again and restores protection on exit. Unknown versions and modified backups stay in place.
-
-The manifest lists SHA-256 hashes of installed files from 0.7.328 through 0.7.332, including the SteamOS session tracker substitution. Run `python3 tests/test_legacy_cleanup.py` to test selection and error handling with simulated protection.
 
 ## Verification
 

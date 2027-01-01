@@ -11,6 +11,7 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import threading
@@ -242,6 +243,8 @@ SPAN = {"==> Starting build()": (15500, 80)}
 RC_NO_DRIVER = 20   # install.sh on SteamOS: everything installed except the NVIDIA driver extension
 # A busy NVIDIA extension can defer driver work until the next boot.
 RC_STAGED = 21
+RC_OPT = 22
+OPT_ERROR = "SteamOS needs a writable /opt mount and root-owned Buddy files. Check /opt and /opt/egpu-buddy permissions."
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 ST = "/run/nvegpu"
@@ -274,12 +277,31 @@ def _read(path, default=""):
         return default
 
 
+def _opt_error():
+    for path in ("/opt", "/opt/egpu-buddy", "/opt/egpu-buddy/sbin", "/opt/egpu-buddy/bin"):
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            if path == "/opt":
+                return "SteamOS could not find /opt. Check that the offload partition is mounted."
+            continue
+        except OSError:
+            return f"SteamOS cannot access {path}. Check its permissions."
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            return f"{path} must be a directory owned by root. Only root may have write access."
+        if os.geteuid() == 0 and not os.access(path, os.W_OK):
+            return f"{path} is not writable. Check the SteamOS /opt mount."
+    return ""
+
+
 def _refresh_helper_paths():
     global PREFIX, SBIN, DECKY_REPAIR, PRIV, SWITCH, DETACH, REATTACH, GENERIC, TRIAL, DETECT, MODMANIAC
-    PREFIX = "/usr/local"
+    prefix, error = "/usr/local", ""
     if shutil.which("steamos-readonly") and _read("/etc/nv-egpu-buddy/track") != "nv-gpu-buddy":
-        if os.path.isfile("/opt/egpu-buddy/sbin/nv-egpu-buddy-privileged") or not _read("/etc/nv-egpu-buddy/version"):
-            PREFIX = "/opt/egpu-buddy"
+        error = _opt_error()
+        if not error and (os.path.isfile("/opt/egpu-buddy/sbin/nv-egpu-buddy-privileged") or not _read("/etc/nv-egpu-buddy/version")):
+            prefix = "/opt/egpu-buddy"
+    PREFIX = prefix
     SBIN = f"{PREFIX}/sbin"
     DECKY_REPAIR = f"{SBIN}/egpu-decky-prerelease"
     PRIV = f"{SBIN}/nv-egpu-buddy-privileged"
@@ -290,6 +312,7 @@ def _refresh_helper_paths():
     TRIAL = f"{SBIN}/egpu-driver-trial"
     DETECT = f"{SBIN}/egpu-detect"
     MODMANIAC = f"{SBIN}/egpu-mod-maniac"
+    return error
 
 
 _refresh_helper_paths()
@@ -865,18 +888,6 @@ def _trial_progress():
     return round(pct), label
 
 
-def _legacy_files():
-    helper = f"{SBIN}/egpu-legacy-cleanup"
-    if PREFIX != "/opt/egpu-buddy" or _track() or not os.path.isfile(helper):
-        return None
-    rc, out, err = _sh([helper, "scan"])
-    if rc:
-        return None
-    report = json.loads(out)
-    report["kept"] = os.path.exists("/etc/nv-egpu-buddy/legacy-kept")
-    return report if report["count"] or report["skipped"] else None
-
-
 def _operation_in_progress():
     st = _json(GM_STATUS).get("state", "")
     return os.path.exists(GM_PENDING) or st in ("DETACHING", "SWITCHING") or _setup["busy"] or _game_running() or _trial()["running"]
@@ -1159,7 +1170,7 @@ def _setup_worker(action, with_driver=False, version=None, vendor=""):
                     _bazzite_driver_hint() if rc == RC_NO_DRIVER and IS_BAZZITE else
                     "The NVIDIA driver was not built. Keep the eGPU unplugged and open EGPU Buddy." if rc == RC_NO_DRIVER else
                     "Update staged: it finishes by itself on the next reboot. Nothing to unplug." if rc == RC_STAGED else
-                    f"Install failed (rc {rc}). Open EGPU Buddy for details.")
+                    OPT_ERROR if rc == RC_OPT else f"Install failed (rc {rc}). Open EGPU Buddy for details.")
     except Exception as ex:  # noqa: BLE001
         _setup["rc"] = 1
         _slog(f"{action} failed: {ex}")
@@ -1184,19 +1195,11 @@ def _accepted():
     return bool(_settings().get("accepted_untested")) or os.path.exists("/etc/nv-egpu-buddy/accepted-untested")
 
 
-def _unsupported():
-    try:
-        osr = dict(l.split("=", 1) for l in open("/etc/os-release").read().splitlines() if "=" in l)
-    except OSError:
-        return ""
-    if osr.get("ID", "").strip('"') == "steamos":
-        return ""
-    return ""
-
-
 def _start_setup(action, with_driver=False, version=None, vendor=""):
-    if action == "install" and _unsupported():
-        return {"ok": False, "message": _unsupported()}
+    if action == "install":
+        error = _refresh_helper_paths()
+        if error:
+            return {"ok": False, "message": error}
     if action == "install" and _untested() and not _accepted():
         return {"ok": False, "message": "This hardware is untested. Read the notice and accept it first."}
     if _setup["busy"]:
@@ -1268,6 +1271,7 @@ def _update_worker(version):
             _update["state"] = f"plugin {version} installed; restarting"; return
         _update["state"] = f"installing the system files {version}"
         _setup_worker("install", False, version)
+        if _setup["rc"] == RC_OPT: raise RuntimeError(OPT_ERROR)
         if _setup["rc"] not in (0, RC_NO_DRIVER, RC_STAGED): raise RuntimeError(f"system files install failed rc={_setup['rc']}")
         _update["state"] = (f"updated to {version}; finishes on the next reboot" if _setup["rc"] == RC_STAGED
                             else f"updated to {version}" + ("; the NVIDIA driver was not built" if _setup["rc"] == RC_NO_DRIVER else "")); _update["available"] = ""
@@ -2677,6 +2681,7 @@ class Plugin:
         threading.Thread(target=_check_update, args=(bool(install), True), daemon=True).start(); return {"ok": True, "message": "checking"}
 
     async def get_setup_status(self):
+        error = _refresh_helper_paths()
         tail = ""
         try:
             with open(SETUP_LOG) as f:
@@ -2692,7 +2697,7 @@ class Plugin:
         # install whether or not anything had changed. `--check` already answers this properly.
         needs_reboot = rc != 0
         return {"gm_restart": bool(_setup.get("gm_restart")), "installed_version": _read(VERSION_FILE), "payload_version": PAYLOAD_VERSION, "needs_reboot": needs_reboot,
-                "unsupported": _unsupported(), "untested": _untested(), "accepted_untested": _accepted(),
+                "unsupported": error, "setup_error": OPT_ERROR if _setup["rc"] == RC_OPT else "", "untested": _untested(), "accepted_untested": _accepted(),
                 "cmdline_missing": out.replace("missing kernel parameters: ", "") if rc != 0 else "",
                 "cmdline_pending": rc != 0 and _sh([f"{SBIN}/egpu-kernel-cmdline", "--pending"], 5)[0] == 0,
                 "kernel_choices": _kernel_choices(),
@@ -2705,43 +2710,10 @@ class Plugin:
                 "can_build_driver": bool(shutil.which("pacman")), "slow_build": bool(shutil.which("steamos-readonly")) and _installed_vendor() != "amd", "log": tail,
                 "gamescope_carrying": _gamescope_carrying()}
 
-    async def get_legacy_files(self):
-        return await asyncio.to_thread(_legacy_files)
-
-    async def legacy_action(self, action, token):
-        if _operation_in_progress():
-            return {"ok": False, "message": "Finish the game or Buddy operation first."}
-        report = _legacy_files()
-        if not report or token != report["token"]:
-            return {"ok": False, "message": "Old files changed. Check Setup & updates again."}
-        if action == "keep":
-            with open("/etc/nv-egpu-buddy/legacy-kept", "a"):
-                pass
-            return {"ok": True, "message": "Old files kept. You can remove them later."}
-        if action != "remove" or not report["count"]:
-            return {"ok": False, "message": "No verified files selected."}
-        _setup["busy"] = True
-        try:
-            cmd = ["/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe",
-                   "--unit=egpu-legacy-cleanup", f"{SBIN}/egpu-legacy-cleanup", "remove", token]
-            rc, out, err = await asyncio.to_thread(_sh, cmd, None)
-            return {"ok": not rc, "message": (err or "Cleanup failed.") if rc else out}
-        finally:
-            _setup["busy"] = False
-
     async def pop_notice(self):
         _decky_ui["seen"] = time.time()   # the plugin's UI polls this every 5 s from the moment Decky loads it
         d = _settings(); text = d.pop("notice", "")
         if text: _save_settings(d); return text
-        if (PREFIX == "/opt/egpu-buddy" and not _decky_ui.get("legacy_checked") and not _setup["busy"]
-                and not _track() and os.path.isfile(f"{SBIN}/egpu-legacy-cleanup") and _gamescope_running()):
-            _decky_ui["legacy_checked"] = True
-            if not os.path.exists("/etc/nv-egpu-buddy/legacy-notified"):
-                report = await asyncio.to_thread(_legacy_files)
-                if report and not report["kept"] and report["count"]:
-                    with open("/etc/nv-egpu-buddy/legacy-notified", "a"):
-                        pass
-                    return "Old Buddy files found in /usr/local. Review them in Setup & updates."
         eac = _eac_evidence()
         key = (_read("/proc/sys/kernel/random/boot_id").strip() if eac and eac[0].startswith("running kernel") else "") + "|".join(eac)
         if eac and d.get("eac_warned") != key:   # once per new finding (and once per boot of the EAC kernel)
@@ -2847,6 +2819,7 @@ class Plugin:
         return {"ok": True, "message": "Detaching the eGPU first (Game Mode moves to the handheld screen), then uninstalling."}
 
     async def get_status(self):
+        _refresh_helper_paths()
         _settle_detach_status(); _heal_audio()
         bdf = _gpu_bdf()
         gen = None if bdf else _generic_egpu()   # AMD / Intel eGPU (beta): same status fields, no NVIDIA telemetry

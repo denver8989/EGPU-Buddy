@@ -35,7 +35,10 @@ install_buddy(){
   bash install.sh "$1" </dev/null >/tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
   test -x "$helper"
   cmp desktop-app/qrcode.js "$HOME/.local/share/egpu-buddy/qrcode.js"
-  (cd system/usr/local && sha256sum sbin/egpu-report | grep -Fxq -f - share/egpu-buddy/legacy-steamos.sha256)
+  session=$HOME/.local/bin/nv-egpu-gamescope-session
+  paths="$prefix/sbin:$prefix/bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/bin"
+  grep -Fq 'export PATH="$SHIM_DIR:'"$paths" "$session"
+  if grep 'export PATH=' "$session" | grep -vF "$paths"; then exit 1; fi
   if [ "$layout" = clean ]; then test ! -e /usr/local/sbin; fi
   if grep -rIEn '/usr/local/sbin/(egpu-|nv-egpu-)' "$prefix" /etc/systemd /etc/udev "$HOME/.local/bin"; then exit 1; fi
   for file in "$prefix"/sbin/* "$HOME"/.local/bin/*; do
@@ -53,7 +56,7 @@ install_buddy(){
   bash install.sh --check "$1" </dev/null | grep -Fx '0 file(s) differ or are missing'
 }
 ln -s /usr/bin/false /mock/mountpoint
-if bash install.sh --amd </dev/null >/tmp/refused 2>&1; then exit 1; fi
+if bash install.sh --amd </dev/null >/tmp/refused 2>&1; then exit 1; else test "$?" -eq 22; fi
 grep -q 'needs a writable' /tmp/refused
 test ! -e "$prefix"
 rm /mock/mountpoint
@@ -77,22 +80,27 @@ rm /etc/nv-egpu-buddy/track
 install_buddy --amd
 python3 -B - <<'PYTHON'
 import asyncio, os, runpy
-backend = runpy.run_path('decky-plugin/egpu-buddy/main.py')
-assert backend['GENERIC'] == '/opt/egpu-buddy/sbin/egpu-generic'
-assert backend['PRIV'] == '/opt/egpu-buddy/sbin/nv-egpu-buddy-privileged'
-plugin = backend['Plugin']()
-g = plugin.pop_notice.__globals__
-g.update(_gamescope_running=lambda: True, _operation_in_progress=lambda: False, _eac_evidence=lambda: [])
-report = asyncio.run(plugin.get_legacy_files())
-if os.environ['layout'] == 'legacy':
-    assert report and report['count'] > 0, report
-    assert 'Setup & updates' in asyncio.run(plugin.pop_notice())
-    assert not asyncio.run(plugin.pop_notice())
-    assert not asyncio.run(plugin.legacy_action('remove', 'stale'))['ok']
-    assert asyncio.run(plugin.legacy_action('keep', report['token']))['ok']
-    assert asyncio.run(plugin.get_legacy_files())['kept']
-else:
-    assert not report and not asyncio.run(plugin.pop_notice())
+from unittest.mock import Mock
+
+os.rename('/opt/egpu-buddy', '/opt/hold')
+plugin = runpy.run_path('decky-plugin/egpu-buddy/main.py')['Plugin']()
+g = plugin.get_setup_status.__globals__
+assert g['PREFIX'] == '/usr/local'
+os.rename('/opt/hold', '/opt/egpu-buddy')
+g['_settle_detach_status'] = Mock(side_effect=InterruptedError)
+try:
+    asyncio.run(plugin.get_status())
+except InterruptedError:
+    pass
+g['_settle_detach_status'].assert_called_once()
+assert g['GENERIC'] == '/opt/egpu-buddy/sbin/egpu-generic'
+os.chmod('/opt', 0o777)
+warning = asyncio.run(plugin.get_setup_status())['unsupported']
+assert '/opt' in warning and 'root' in warning, warning
+assert g['PREFIX'] == '/usr/local'
+os.chmod('/opt', 0o755)
+assert not asyncio.run(plugin.get_setup_status())['unsupported']
+assert g['PRIV'] == '/opt/egpu-buddy/sbin/nv-egpu-buddy-privileged'
 PYTHON
 echo egpu-stale >"$helper"
 mkdir /tmp/release
