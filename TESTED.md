@@ -3,6 +3,18 @@
 Everything below was verified on the machines described in the README. "Verified" means it was exercised
 repeatedly and behaved as described.
 
+## 2027-01-01 — first GTX 10 series card: Legion Go 2 + Razer Core X + GTX 1080 Ti (0.7.334), early and experimental
+
+Lenovo Legion Go 2 (83N1, AMD Ryzen Z2), **SteamOS 3.11** (main channel), kernel 7.3.9-valve1, **Razer Core X** (USB4
+2 x 10 Gb/s, PCIe Gen3 x4) with a **GTX 1080 Ti**, a 4K screen over HDMI. Tested on the device by **dragneel**.
+
+- NVIDIA's 620 driver does not support GTX 10 series cards, so the card did not load on 0.7.333. 0.7.334 added NVIDIA's 580 driver
+  for them, with the eGPU patches.
+- **Works:** the card runs on the 580 driver (the tester's word, no support report from the working setup yet).
+- **Found:** picking 1080p on the 4K screen jumped back to 4K. Fixed in 0.7.337, not yet confirmed on this device.
+- **Not confirmed yet:** Safe Detach, cable pull, sleep and boot with the eGPU on this driver; other GTX 10 series cards; the 580
+  driver on a CachyOS or Bazzite device (it builds for both).
+
 ## 2026-10-23 — fourth machine, first non-Valve, non-Arch OS: Legion Go 2 on Bazzite (0.7.145–0.7.156)
 
 Lenovo Legion Go 2 (83N1, AMD Ryzen Z2), **Bazzite 44** handheld image (bazzite-deck, Fedora Atomic, read-only /usr,

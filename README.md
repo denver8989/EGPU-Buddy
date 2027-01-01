@@ -16,7 +16,8 @@ moves to your monitor or TV; unplug it, safely or by pulling the cable, and it g
 plug it in again and it comes back. It's all controlled from a Decky plugin in the Quick Access menu.
 
 NVIDIA eGPUs are fully supported, including the fix for NVIDIA's Game Mode display glitches. AMD and Intel eGPUs
-are supported in beta (RX 6800 XT, RX 6750 XT, RX 9070 and RX 9070 XT tested by users).
+are supported in beta (RX 6800 XT, RX 6750 XT, RX 9070 and RX 9070 XT tested by users). NVIDIA GTX 10 series cards have
+**early, experimental** support (a GTX 1080 Ti works for the first tester).
 
 > **Use at your own risk.** This changes the NVIDIA driver, boot settings and the Game Mode session. It has been
 > tested on the machines below and nothing else. Read [TESTED.md](TESTED.md) first, and keep a way to boot without
@@ -58,6 +59,9 @@ are supported in beta (RX 6800 XT, RX 6750 XT, RX 9070 and RX 9070 XT tested by 
 - **NVIDIA driver 620 (main):** NVIDIA 620.85.02 with the eGPU patches, offered once after the update on 620.73.04 / 615 / 610 machines,
   with an automatic return to the driver before it if it fails. Beta: 621.73.07 (NVIDIA's developer beta) through the Driver Lab.
   On Bazzite too since 0.7.326 (from 615; not yet confirmed on a Bazzite handheld).
+- **GTX 10 series (early, experimental):** these cards can't run the 620 driver, so they get their own (NVIDIA 580). Connect the
+  card in Game Mode and the plugin offers to install it; if it does not come up, the driver before it comes back by itself. Not on this
+  driver: NVIDIA CEC, the VRAM test patch and the Driver Lab. The card itself has no DLSS and no 4K at 120 Hz over HDMI.
 - **Beta (Driver Lab):** with the release watch on, every new NVIDIA driver is checked daily and shown as the beta in Setup & updates.
 - **Keeps itself working:** Decky restarts if it stops, and the setup repairs itself after OS updates.
 - **Release notes when updating:** "What's new" in the plugin and in the desktop app's Update window, straight from
@@ -131,6 +135,7 @@ screen the desktop and Game Mode show on (only the picked screen shows a picture
 | Legion Go 2 (Ryzen Z2) | Bazzite 44 (bazzite-deck) | Gigabyte AORUS AI Box, RTX 5060 Ti | Samsung Odyssey G95SC (HDMI) | **Fully working**: every feature verified | 1khanfusion |
 | Legion Go 1 | SteamOS 3.8 | AOOSTAR AG03, RTX 3080 | Acer X49 ultrawide (DP) | Tested | denver8989 (maintainer) |
 | ROG Xbox Ally X | SteamOS 3.8+ | ASUS XG Mobile 2025, RTX 5070 Ti Laptop GPU | TV (HDMI) | Tested | SilverplayerX |
+| Legion Go 2 (Ryzen Z2) | SteamOS 3.11 | Razer Core X, GTX 1080 Ti | 4K screen (HDMI) | **Early, experimental**: the card works on its own driver (580, 0.7.334); only a first test so far | dragneel |
 | Legion Go S (Ryzen Z1 Extreme) | SteamOS 3.10 | Trebleet Thunderbolt 3 enclosure (Intel JHL7440), AMD RX 9070 XT | Fire TV (HDMI, via a CEC-capable DP-to-HDMI adapter) | **Beta**: plug-in, Game Mode on the TV and Safe Detach work (CEC crash fixed in 0.7.251); boot with the eGPU (0.7.253) and desktop Safe Detach (0.7.254) being confirmed | ming |
 | Legion Go 1 | SteamOS 3.9 | AOOSTAR AG02, AMD RX 6800 XT | MSI MP275 (HDMI) | **Beta**: plug-in, unplug and games work; sleep and performance fixes being confirmed | RetroMann |
 | Legion Go 1 | CachyOS (Deckify) | Minisforum DEG2, PowerColor AMD RX 9070 | Samsung TV (HDMI) | **Beta**: Game Mode works; heavy games crash (open AMD driver problem with RX 9000 over USB4) | zergpoop |
@@ -138,10 +143,10 @@ screen the desktop and Game Mode show on (only the picked screen shows a picture
 
 Details per machine: [TESTED.md](TESTED.md). Testers and contributors: [CREDITS.md](CREDITS.md).
 
-**Operating systems:** SteamOS 3.8 to 3.10, CachyOS (Deckify) and **Bazzite** (handheld image, bazzite-deck) tested; Bazzite fully working. On Bazzite the patched NVIDIA driver is built on the device for its kernel (no
+**Operating systems:** SteamOS 3.8 to 3.11, CachyOS (Deckify) and **Bazzite** (handheld image, bazzite-deck) tested; Bazzite fully working. On Bazzite the patched NVIDIA driver is built on the device for its kernel (no
 NVIDIA driver needed from Bazzite) and the NVIDIA picture fix is built into the gamescope Bazzite ships.
 
-**NVIDIA:** RTX 30 and RTX 50 tested here (desktop cards, and a laptop RTX 50 in an XG Mobile); RTX 40 reported working by a user (RTX 4070). GTX 10 series: in testing, on its own driver (580), offered by the plugin when such a card is connected. **AMD and Intel eGPUs:**
+**NVIDIA:** RTX 30 and RTX 50 tested here (desktop cards, and a laptop RTX 50 in an XG Mobile); RTX 40 reported working by a user (RTX 4070). GTX 10 series: early and experimental, on its own driver (580), offered by the plugin when such a card is connected; one tester so far (GTX 1080 Ti). **AMD and Intel eGPUs:**
 beta, testing in progress on an AMD RX 6800 XT, RX 6750 XT, RX 9070 and RX 9070 XT (choose "AMD / Intel" at the first install). Reports are welcome. Details: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 ## Install

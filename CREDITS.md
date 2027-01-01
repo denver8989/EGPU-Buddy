@@ -20,6 +20,9 @@ say where it came from.
   2025 (GC34, RTX 5070 Ti Laptop GPU): the XG Mobile releases were run on that device, and the support reports from it
   found the desktop Safe Detach, cable-pull, re-attach, power and fan, and Return to Gaming Mode issues
   fixed here. The screenshot of the desktop app uses that device's readings.
+- **dragneel** — first GTX 10 series tester: Legion Go 2 with a Razer Core X and a GTX 1080 Ti on SteamOS 3.11. That device's
+  support report led to the GTX 10 series driver (0.7.334), and testing it found the lower resolution jumping back to 4K
+  (fixed in 0.7.337).
 - **RetroMann** (Discord) — AMD eGPU tester: on-device testing of the AMD eGPU path on SteamOS 3.9: Legion Go 1 with an
   AOOSTAR AG02 and an AMD RX 6800 XT. That device's support reports found the USB4 performance starvation (fixed in
   0.7.188), the sleep and resume issues, and drove the AMD tuning of the link and power profile.
