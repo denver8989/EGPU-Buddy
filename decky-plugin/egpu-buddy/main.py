@@ -3672,6 +3672,7 @@ class Plugin:
         except ValueError: ready = ""
         ready = ready if vn(ready) > vn(main) else ""
         beta_now = next((l.split("=", 1)[1] for l in _read(f"{dd}/PKGBUILD").splitlines() if l.startswith("pkgver=")), "") if cur == "beta" else ""
+        if cur == "beta" and beta_now == main: cur = "main"   # the beta this machine runs became the main driver: the same driver
         # beta = the newest NVIDIA release the Driver Lab's daily release watch checked (on by default, off in Advanced Tinkering):
         # shown with its result; installable ("Try beta driver") once the lab wrote its recipe (grade A, built)
         try: dl = json.loads(_read(f"{USER_HOME}/.local/state/egpu-buddy/driver-lab.json") or "{}")
@@ -3679,11 +3680,11 @@ class Plugin:
         bh = max(dl.get("history") or [{}], key=lambda h: [int(x) for x in re.findall(r"\d+", h.get("version") or "")])
         beta = bh.get("version", "") if dl.get("watch") and [int(x) for x in re.findall(r"\d+", bh.get("version") or "0")] > [int(x) for x in re.findall(r"\d+", main or "0")] else ""
         inst = _sh(["modinfo", "-F", "version", "nvidia"], 5)[1].strip()
-        # on an older build of the main driver (620.70.06 when 620.73.04 became the main one): offered like a switch
+        # on an older build of the main driver (620.73.04 when 620.85.02 became the main one): offered like a switch
         # (Bazzite: the update itself builds it, and it takes over at the next restart)
         upd = cur == "main" and bool(inst) and inst != main and not IS_BAZZITE
         # what "Return" puts back from the main driver: the build before an in-place update, else the fallback
-        back = (t.get("from") if t.get("olddir") == t.get("newdir") == "nvidia-open-egpu-620" and t.get("from") else fallback) if cur == "main" else old
+        back = (t.get("from") if t.get("from") and t.get("olddir") and t.get("newdir") == dd and (dd.startswith("/") or t.get("olddir") == dd) else fallback) if cur == "main" else old
         if cur == "gtx10": back = t.get("from", "") if t.get("newdir") == dd and t.get("olddir") else ""   # "" = a new install: no earlier driver
         fit, card = _driver_fit()
         # offered once per Game Mode start; not again by itself after this same switch failed or was undone (the button stays)
@@ -3698,7 +3699,7 @@ class Plugin:
                 "gtx10": pv("nvidia-legacy-580"), "fit": fit, "card": card,
                 "fit_offer": bool(fit) and not t["running"] and not tried and _gamescope_running() and not _game_running() and os.path.exists(TRIAL),
                 "beta": beta, "beta_class": bh.get("class", "") if beta else "", "beta_summary": bh.get("summary", "") if beta else "",
-                "beta_ready": ready, "beta_now": beta_now,
+                "beta_ready": ready, "beta_now": beta_now, "beta_dev": bool(ready) and ready in _read(f"{SYSDIR}/packaging/driver-lab-rules/sources.json"),
                 "watch": bool(dl.get("watch")),
                 "to": t.get("target", "") or main, "from": t.get("from", "") or old,
                 "installed": inst, "main_update": upd, "back": back,

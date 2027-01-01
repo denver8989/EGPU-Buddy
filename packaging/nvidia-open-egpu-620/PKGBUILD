@@ -11,7 +11,7 @@ pkgbase=nvidia-open-egpu
 pkgname=(
     'nvidia-open-egpu'
     'nvidia-open-egpu-dkms')
-pkgver=620.73.04
+pkgver=620.85.02
 pkgrel=1
 epoch=1
 pkgdesc='NVIDIA open kernel modules with thunderbolt 4 force egpu and hotplug patches'
@@ -34,13 +34,13 @@ source=("https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-
         '190-nvidia-rm-dma-mapping-unlink-only-if-inserted.patch'
         'nvidia-egpu-hotplug.rules'
         'nvidia-egpu-hotplug.sh')
-sha256sums=('3a107b31b22d6f5c8da34e5e22a66e38ccdb7a92ee23266d0e064d3b9635c93f'
+sha256sums=('536c6c2d7c85c18b6c763f35a4e8070713b39b45cd5d0c911613b1985f9bd9b8'
             '57af46b645b84b4ffa155dcb9206f4c783da13c05398af548f17201d50249e52'
             'e526184b7346ecd539fb77b18db2ed5ea310bb990ec570215ea95b9b1a2f845d'
             '450f2852d1c6643b0dca5b43755f11d49fd5912d0e6a0eab4c4897ea682cdaba'
             'ca757d2bef23c33b9f17c9c1cfbddbb1960402915c7350d9714a3424b24581b4'
-            'bde7435c88830204a9ea571ca6b9409ba31989e74a43858dc6e020d1269c4569'
-            '5158ec7ec6e679fbcc55fce81192ec13f6855841041ece3eb1900d08cb7633a5'
+            '1ad8c471c7e70b38577ccde5dd6aa17484144b45185549dc54f2f324c10bce30'
+            'dc176f851541c396902005bc4ec32e43a4a5d36898705b6cdae8ffb6a6875b68'
             'a29c358b66432a0b050b198d4535d92d5c65193f06202ea3827fd5db3e79c896'
             '26f4f7c6a3c03f913333783852c9bddfc40bec6cc4a2487c2683fb91c7d7c2a8'
             '2875f1579331170bcd4b5dde175c7783b44a6e33a9a547a4d71055cb1dc482ab'

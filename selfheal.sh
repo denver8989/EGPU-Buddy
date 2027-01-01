@@ -64,7 +64,8 @@ if [ $need = 1 ]; then
 fi
 # SteamOS: the driver is a system extension on /home (the 5 GB system partition cannot hold it). Re-activate it now;
 # when the OS update brought a new kernel, rebuild the modules for it in the background (needs the network, minutes).
-DRVDIR="$HERE/packaging/$(cat /etc/nv-egpu-buddy/driver-dir 2>/dev/null || echo nvidia-open-egpu)"; [ -f "$DRVDIR/PKGBUILD" ] || DRVDIR="$HERE/packaging/nvidia-open-egpu"   # 610 unless a beta trial was kept
+_d=$(cat /etc/nv-egpu-buddy/driver-dir 2>/dev/null || echo nvidia-open-egpu); case "$_d" in /*) DRVDIR=$_d ;; *) DRVDIR="$HERE/packaging/$_d" ;; esac   # a Driver Lab beta: its own folder
+[ -f "$DRVDIR/PKGBUILD" ] || DRVDIR="$HERE/packaging/nvidia-open-egpu"   # 610 unless a beta trial was kept
 SX="$DRVDIR/install-steamos-sysext.sh"
 if [ -n "$ro" ] && [ -x "$SX" ] && compgen -G "/home/.egpu-buddy*" >/dev/null; then   # 610 /home/.egpu-buddy, 615/620 /home/.egpu-buddy-NNN
   if bash "$SX" --activate >>$SLOG 2>&1; then log "driver extension active"

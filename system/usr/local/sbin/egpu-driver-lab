@@ -86,14 +86,25 @@ def versions():
     return {"baseline": base, "versions": sorted({t for t in tags if vt(t) > vt(base)}, key=vt, reverse=True)[:8],
             "can_build": bazzite() or os.path.exists(f"/lib/modules/{os.uname().release}/build/Makefile") and bool(shutil.which("make"))}
 
+def pinned(ver):
+    """NVIDIA's developer betas are not on download.nvidia.com and have no published checksum: their addresses and checksums
+    come with EGPU Buddy (driver-lab-rules/sources.json). {} = a normal release."""
+    for base in REPO_DIRS:
+        f = os.path.join(base, "driver-lab-rules", "sources.json")
+        if os.path.exists(f): return json.load(open(f)).get(ver, {})
+    return {}
+
 def fetch(ver, into):
-    name = f"NVIDIA-kernel-module-source-{ver}"
-    tx = os.path.join(LAB, name + ".tar.xz")
+    name = f"NVIDIA-kernel-module-source-{ver}"; pin = pinned(ver)
+    tx = os.path.join(LAB, name + ".tar.xz")   # the name the container build expects too (a pinned one is .tar.gz inside)
     if not os.path.exists(tx):
-        urllib.request.urlretrieve(f"https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/{name}.tar.xz", tx + ".part")
+        os.makedirs(LAB, exist_ok=True)
+        urllib.request.urlretrieve(pin.get("source") or f"https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/{name}.tar.xz", tx + ".part")
         os.replace(tx + ".part", tx)
     sha = hashlib.sha256(open(tx, "rb").read()).hexdigest()
+    if pin and sha != pin["source_sha256"]: os.remove(tx); raise RuntimeError(f"the source of {ver} does not match its pinned checksum")
     with tarfile.open(tx) as t: t.extractall(into, filter="data")
+    if pin: os.rename(os.path.join(into, f"open-gpu-kernel-modules-{ver}"), os.path.join(into, name))
     return os.path.join(into, name), sha
 
 def constructs(root, files):
@@ -123,7 +134,10 @@ def rules_id():
     except (OSError, SystemExit): pass
     for base in REPO_DIRS:
         f = os.path.join(base, "driver-lab-rules", "rules.py")
-        if os.path.exists(f): h.update(open(f, "rb").read()); break
+        if os.path.exists(f):
+            h.update(open(f, "rb").read()); p = f[:-len("rules.py")] + "sources.json"
+            if os.path.exists(p): h.update(open(p, "rb").read())
+            break
     return h.hexdigest()[:16]
 
 def make_recipe(d, ver, repo, tarball):
@@ -147,7 +161,15 @@ def make_recipe(d, ver, repo, tarball):
         open(os.path.join(tmp, subj), "w").write(diff)
     src_url = f"https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source/NVIDIA-kernel-module-source-{ver}.tar.xz"
     run_url = f"https://download.nvidia.com/XFree86/Linux-x86_64/{ver}/NVIDIA-Linux-x86_64-{ver}.run"
-    src256, run256 = nv_sha256(src_url), nv_sha256(run_url)
+    pin = pinned(ver)
+    if pin: src_url, run_url = pin["source"], pin["run"]
+    src256, run256 = (pin["source_sha256"], pin["run_sha256"]) if pin else (nv_sha256(src_url), nv_sha256(run_url))
+    def repin(text):   # a pinned developer beta: its own addresses, and the folder name the recipe works with
+        if not pin: return text
+        text, a = re.subn(r'"https://download\.nvidia\.com/XFree86/NVIDIA-kernel-module-source/[^"]*"', lambda m: f'"{src_url}"', text)
+        text, b = re.subn(r'"https://(?:us\.)?download\.nvidia\.com/XFree86/Linux-x86_64/[^"]*"', lambda m: f'"{run_url}"', text)
+        if a + b == 0: raise RuntimeError("no download address to replace")
+        return text
     if hashlib.sha256(open(tarball, "rb").read()).hexdigest() != src256: raise RuntimeError("the downloaded source does not match NVIDIA's checksum")
     src512 = hashlib.sha512(open(tarball, "rb").read()).hexdigest()
     def arr(text, name):   # (start, end, entries) of a bash array name=( ... ) holding one quoted string per entry
@@ -161,22 +183,30 @@ def make_recipe(d, ver, repo, tarball):
     pk = open(os.path.join(tmp, "PKGBUILD")).read()
     pk = re.sub(r"^pkgver=.*$", f"pkgver={ver}", pk, flags=re.M); pk = re.sub(r"^pkgrel=.*$", "pkgrel=1", pk, flags=re.M)
     _, _, srcs = arr(pk, "source")
+    pk = repin(pk)
+    if pin:
+        pk, n = re.subn(r"^prepare\(\) \{\n", 'prepare() {\n    rm -rf "NVIDIA-kernel-module-source-${pkgver}"; mv "open-gpu-kernel-modules-${pkgver}" "NVIDIA-kernel-module-source-${pkgver}"\n', pk, flags=re.M)
+        if n != 1: raise RuntimeError("prepare() not found")
     pk = put(pk, "sha256sums", [src256 if "://" in x else hashlib.sha256(open(os.path.join(tmp, x), "rb").read()).hexdigest() for x in srcs])
     open(os.path.join(tmp, "PKGBUILD"), "w").write(pk)
     # NVIDIA's userspace (vendored Arch recipes): sha512 arrays; NVIDIA publishes sha256 for the installer
     for u in ("nvidia-utils", "lib32-nvidia-utils"):
         f = os.path.join(tmp, "userspace", u, "PKGBUILD"); t = open(f).read()
         t = re.sub(r"^pkgver=.*$", f"pkgver={ver}", t, flags=re.M); t = re.sub(r"^pkgrel=.*$", "pkgrel=1", t, flags=re.M)
+        t = re.sub(r"^sha256sums(?:_x86_64)?=\([^)]*\)\n", "", t, flags=re.M)   # a recipe the lab wrote before has them already
         if u == "nvidia-utils":
             _, _, srcs = arr(t, "source"); _, _, sums = arr(t, "sha512sums")
             if len(srcs) != len(sums): raise RuntimeError(f"{u}: sources and checksums differ in number")
-            t = put(t, "sha512sums", [src512 if "NVIDIA-kernel-module-source" in x else h for x, h in zip(srcs, sums)])
+            t = put(t, "sha512sums", [src512 if "://" in x else h for x, h in zip(srcs, sums)])
             t = put(t, "sha512sums_aarch64", ["SKIP"]); t = put(t, "sha512sums_x86_64", ["SKIP"])
             # makepkg wants every checksum type to cover every source: SKIP the local files (sha512 checks those)
             t = t.replace("\nsha512sums_x86_64=", "\nsha256sums=(" + " ".join(["'SKIP'"] * len(srcs)) + f")\nsha256sums_x86_64=('{run256}')\nsha512sums_x86_64=", 1)
         else:
             t = put(t, "sha512sums", ["SKIP"]); t = re.sub(r"^sha512sums=", f"sha256sums=('{run256}')\nsha512sums=", t, count=1, flags=re.M)
-        open(f, "w").write(t)
+        if pin and u == "nvidia-utils":
+            t, n = re.subn(r"^prepare\(\) \{\n", 'prepare() {\n    rm -rf "${srcdir}/${_pkg_open}"; mv "${srcdir}/open-gpu-kernel-modules-${pkgver}" "${srcdir}/${_pkg_open}"\n', t, flags=re.M)
+            if n != 1: raise RuntimeError("prepare() not found")
+        open(f, "w").write(repin(t))
     sx = os.path.join(tmp, "install-steamos-sysext.sh"); t = open(sx).read()
     t, n = re.subn(r"BASE=\$\{EGPU_SYSEXT_BASE:-/home/\.egpu-buddy[^}]*\}", "BASE=${EGPU_SYSEXT_BASE:-/home/.egpu-buddy-%s}" % ver, t)
     if n != 1: raise RuntimeError("the SteamOS image folder line was not found")

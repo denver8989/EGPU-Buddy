@@ -37,7 +37,7 @@ CUR=$(cat "$SEL" 2>/dev/null); CUR=${CUR:-$(bazzite && echo nvidia-open-egpu-615
 pick(){ # <old dir> <new dir>: the driver to go back to, and the one to try (an absolute path: a Driver Lab recipe)
   OLDN=$1; NEWN=$2; OLD=$PAY/$1; NEW=$PAY/$2; case "$1" in /*) OLD=$1 ;; esac; case "$2" in /*) NEW=$2 ;; esac
   TPV=$(sed -n 's/^pkgver=//p' "$NEW/PKGBUILD" 2>/dev/null); OPV=$(sed -n 's/^pkgver=//p' "$OLD/PKGBUILD" 2>/dev/null)
-  # the main driver updated in its own folder (620.70.06 -> 620.73.04): the version before is the one recorded ("start" sets it)
+  # the main driver updated in its own folder (620.73.04 -> 620.85.02): the version before is the one recorded ("start" sets it)
   [ "$1" = "$2" ] && OPV=$(get from); return 0; }
 # SteamOS: the folder's image (one per driver folder); an in-place update of the main driver keeps the one before as .prev
 sx_img(){ local b; b=$(sed -n 's/^BASE=\${EGPU_SYSEXT_BASE:-\([^}]*\)}.*/\1/p' "$1/install-steamos-sysext.sh" 2>/dev/null); [ -n "$b" ] && echo "$b/sysext/egpu-nvidia"; }
@@ -117,7 +117,7 @@ install_new(){
   else EGPU_TARGET_USER=$U bash "$NEW/install-patched-nvidia.sh" >>"$LOG" 2>&1; fi; }
 
 restore_old(){   # put the driver before back ($OLD); offline on both systems
-  if bazzite; then EGPU_DRIVER_DIR=$OLDN "$BZD" --put-back >>"$LOG" 2>&1 || return 1
+  if bazzite; then EGPU_DRIVER_DIR=$OLDN EGPU_OLD_PV=$OPV "$BZD" --put-back >>"$LOG" 2>&1 || return 1
   elif steamos && [ "$OLDN" = "$NEWN" ]; then   # same folder: the image saved before the update goes back (offline)
     local sx; sx=$(sx_img "$OLD"); [ -n "$sx" ] && [ -s "$sx.raw.prev" ] && [ -s "$sx.manifest.prev" ] || { log "no saved image of $OPV"; return 1; }
     rm -f /etc/extensions/egpu-nvidia /etc/extensions/egpu-nvidia.raw "$sx.raw.new" "$sx.manifest.new"; systemd-sysext refresh >/dev/null 2>&1 || true
@@ -193,6 +193,11 @@ case "${1:-status}" in
   revert-lab) o=$(get olddir); n=$(get newdir); case "$n" in /*) ;; *) echo "no Driver Lab trial to undo"; exit 0 ;; esac; pick "$o" "$n" ;;
   *) pick nvidia-open-egpu nvidia-open-egpu-615 ;;
 esac
+
+# The way back is the driver that was really installed, not the version its folder holds today (the main driver's folder moves
+# on: a beta tried from 620.73.04 goes back to 620.73.04 although the folder is 620.85.02 by now).
+case "${1:-status}" in start*) v=$(modver); OPV=${v:-$OPV} ;;
+  revert|boot) v=$(get from); [ -n "$v" ] && [ "$(get olddir)" = "$OLDN" ] && [ "$(get newdir)" = "$NEWN" ] && OPV=$v ;; esac
 
 case "$NEWN" in "$BETA"/*) ;; /*) LABREL=$(sed -n 's/^pkgrel=//p' "$NEW/PKGBUILD" 2>/dev/null) ;; esac   # a beta is a real version, recorded when kept
 lab_installed(){ pacman -Q nvidia-open-egpu-dkms 2>/dev/null | grep -q -- "-$LABREL\$"; }

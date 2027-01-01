@@ -19,7 +19,7 @@ class Gtx10(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.r = r = Path(t.name)
         for n, b in STUBS.items(): self.w("bin/" + n, "#!/bin/bash\n" + b, True)
-        for d, v in (("nvidia-open-egpu-620", "620.73.04"), ("nvidia-legacy-580", "580.196.11")):
+        for d, v in (("nvidia-open-egpu-620", "620.85.02"), ("nvidia-legacy-580", "580.196.11")):
             self.w(f"{PAY}/{d}/PKGBUILD", f"pkgver={v}"); self.w(f"{PAY}/{d}/install-steamos-sysext.sh", TOOL, True)
         for d in ("run", "sys", "var/log"): (r / d).mkdir(parents=True)
         s = re.sub(r"(?<![\w.$}/*\"])/(?=(?:etc|run|sys|home|var|usr/local)/)", f"{r}/", (ROOT / "system/usr/local/sbin/egpu-driver-trial").read_text())
@@ -33,7 +33,7 @@ class Gtx10(unittest.TestCase):
 [ "$1" = --driver-fit ] || { echo generic; exit; }
 c=$(cat "$R/card"); i=$(cat "$R/installed"); case "$c:$i" in GTX*:620*) echo "needs-580 $c";; GTX*) echo "ok $c";; RTX*:580*) echo needs-main;; *) echo ok;; esac""", True)
         gs = subprocess.Popen(["/usr/bin/sleep", "60"], env={"OUTPUT_CONNECTOR": "HDMI-A-1,eDP-1"}); self.addCleanup(gs.wait); self.addCleanup(gs.kill)
-        self.w("gs.pid", str(gs.pid)); self.w("installed", "620.73.04"); self.w("card", "GTX 1080 Ti")
+        self.w("gs.pid", str(gs.pid)); self.w("installed", "620.85.02"); self.w("card", "GTX 1080 Ti")
         self.w("etc/nv-egpu-buddy/driver-dir", "nvidia-open-egpu-620"); self.w("var/lib/nvegpu/gtx10-seen", "GTX 1080 Ti")
 
     def w(self, name, text, x=False):
@@ -52,25 +52,25 @@ c=$(cat "$R/card"); i=$(cat "$R/installed"); case "$c:$i" in GTX*:620*) echo "ne
     def test_switch_kept_then_back(self):
         self.assertEqual(self.go("start-580"), 0, self.out); self.assertEqual(self.now(), ("nvidia-legacy-580", "580.196.11", "kept"))
         self.assertFalse((self.r / "var/lib/nvegpu/gtx10-seen").exists())
-        self.w("card", "RTX 5060 Ti"); self.assertEqual(self.go("revert"), 0, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.73.04", "reverted"))
+        self.w("card", "RTX 5060 Ti"); self.assertEqual(self.go("revert"), 0, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.85.02", "reverted"))
 
     def test_build_fails(self):
-        self.w("nobuild", ""); self.assertEqual(self.go("start-580"), 6, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.73.04", "reverted"))
+        self.w("nobuild", ""); self.assertEqual(self.go("start-580"), 6, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.85.02", "reverted"))
         self.assertNotIn("attach 620", self.rd("log")); self.assertIn("does not run the card", self.state()["message"])
 
     def test_card_does_not_come_up(self):
-        self.w("dead", ""); self.assertEqual(self.go("start-580"), 7, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.73.04", "reverted"))
+        self.w("dead", ""); self.assertEqual(self.go("start-580"), 7, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.85.02", "reverted"))
         self.assertNotIn("attach 620", self.rd("log"))
 
     def test_restart_in_the_middle(self):
         self.w("installed", "580.196.11"); self.w("var/lib/nvegpu/driver-trial", "state=attempting\nolddir=nvidia-open-egpu-620\nnewdir=nvidia-legacy-580\nstarted=1")
-        self.assertEqual(self.go("boot"), 0, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.73.04", "reverted"))
+        self.assertEqual(self.go("boot"), 0, self.out); self.assertEqual(self.now(), ("nvidia-open-egpu-620", "620.85.02", "reverted"))
 
     def test_only_for_its_cards(self):
         self.w("installed", "620.70.06")   # an older 620 build: its update is not offered to a card it cannot run
-        self.assertEqual(self.go("start"), 2); self.assertIn("does not run on the main driver", self.out); self.w("installed", "620.73.04")
+        self.assertEqual(self.go("start"), 2); self.assertIn("does not run on the main driver", self.out); self.w("installed", "620.85.02")
         self.w("card", "RTX 5060 Ti"); self.assertEqual(self.go("start-580"), 2); self.assertIn("only for those", self.out)
-        self.assertEqual(self.rd("installed"), "620.73.04"); self.assertFalse((self.r / "var/lib/nvegpu/driver-trial").exists())
+        self.assertEqual(self.rd("installed"), "620.85.02"); self.assertFalse((self.r / "var/lib/nvegpu/driver-trial").exists())
 
 
 class InstallerSearch(unittest.TestCase):

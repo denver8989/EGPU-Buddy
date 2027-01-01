@@ -910,7 +910,9 @@ if pgrep -x 'gamescope(-wl)?' >/dev/null 2>&1; then
   # Already on an eGPU screen: leave it. Restarting anyway looped - a TV drops HDMI hotplug on every mode set, so
   # each restart fired the next one (and Decky gave up). Moving between eGPU screens is the plugin's prompt's job.
   _oc=$(tr '\0' '\n' </proc/"$(pgrep -n -x 'gamescope(-wl)?')"/environ 2>/dev/null | sed -n 's/^OUTPUT_CONNECTOR=//p' | cut -d, -f1)
-  case "$_oc" in ""|"*"|eDP-*) ;; *) log "Game Mode already on the eGPU display ($_oc) - nothing to switch"; exit 0 ;; esac
+  case "$_oc" in ""|"*"|eDP-*) ;; HDMI-*) systemd-run --no-block --collect --quiet --unit=egpu-hdmi-link /usr/local/sbin/egpu-hdmi-link watch >/dev/null 2>&1 || true   # a TV turned on: see egpu-hdmi-link
+       log "Game Mode already on the eGPU display ($_oc) - nothing to switch"; exit 0 ;;
+    *) log "Game Mode already on the eGPU display ($_oc) - nothing to switch"; exit 0 ;; esac
   # Game Mode on the handheld screen (or XR glasses) with the games already on the eGPU: nothing to switch either. After a
   # wake the dock re-announces itself and this ran a needless Game Mode restart (black screen for ~10 s, 2026-10-13).
   if tr '\0' '\n' </proc/"$(pgrep -n -x 'gamescope(-wl)?')"/environ 2>/dev/null | grep -qx 'NV_EGPU_GAMESCOPE_HANDHELD_GPU=1'; then

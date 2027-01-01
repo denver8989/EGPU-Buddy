@@ -1,8 +1,32 @@
-0.7.337 — A lower resolution you pick stays.
+0.7.337 — TV picture fix, newer NVIDIA driver, and a resolution you pick stays.
 
+- New: a TV that was off when the eGPU connected could show a scrambled picture, because NVIDIA's driver kept a slow HDMI speed. EGPU Buddy now notices this in Game Mode and reconnects the eGPU once, when the TV is on and no game runs. The screen goes dark for about a minute. (NVIDIA, TV on the eGPU's own HDMI port.)
+- New main driver: NVIDIA 620.85.02, offered once in Game Mode. If it does not come up, your current driver comes back by itself. (NVIDIA; not GTX 10.)
+- New beta driver: NVIDIA 621.73.07, built on your device by the Driver Lab. It is NVIDIA's developer beta and can miss fixes the main driver has. (NVIDIA; not GTX 10.)
+- Fixed: our driver packages left out some of NVIDIA's DLSS files that Arch's package has. They are in 620.85.02 and 621.73.07 now. (NVIDIA; not GTX 10.)
+- Fixed: going back from a beta driver could be reported as failed after the main driver had moved on. (NVIDIA.)
 - Fixed: picking 1080p in Steam's display settings on a 4K screen went back to 4K after two seconds. Your pick now stays until Game Mode restarts. (Game Mode, every graphics card.)
 - Fixed: a resolution picked in EGPU Buddy's Screen settings also went back to the screen's best one. It now stays, also after a restart. (Game Mode, NVIDIA.)
-- Tested in a simulation of Steam's display settings, not on a TV yet.
+
+What the new NVIDIA drivers bring
+
+620.85.02 (main). NVIDIA only says "minor bug fixes and improvements". Comparing its open source code with 620.73.04, we found:
+- DisplayPort: screen detection no longer waits on messages that were never sent, and stops early when a screen behind a DisplayPort tunnel no longer answers.
+- Memory: a leak in the display code is fixed, and a failed memory mapping is now reported instead of ignored.
+- Power: the code that lets an idle card go to sleep was reworked.
+- Compute (CUDA): new handling for memory that keeps moving between the computer and the card.
+
+Coming from 615, you also get what NVIDIA listed for 620.70.06:
+- Better performance at very high frame rates on Wayland.
+- Fixed: a hang in Assassin's Creed Shadows, and crashes in Final Fantasy VII Rebirth with VKD3D's descriptor heap option.
+- Fixed: NVIDIA's frame rate limit with frame generation turned on.
+
+621.73.07 (beta), from NVIDIA's developer notes for the 621 series:
+- Fixed: GPU hangs around synchronization and compute work, and several swapchain and present issues.
+- Better stability and speed for descriptor heaps, which newer VKD3D-Proton can use.
+- Fewer needless shader cache misses, and fixes for ray tracing pipelines and mesh shaders.
+- Fixed: several H.264, H.265, VP9 and AV1 video problems.
+- New Vulkan extensions, among them VK_KHR_maintenance12 and VK_EXT_cooperative_vector.
 
 0.7.336 — SteamOS stays read-only during installs and updates.
 

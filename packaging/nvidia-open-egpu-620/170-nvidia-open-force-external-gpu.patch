@@ -1,5 +1,5 @@
 diff --git a/src/nvidia/arch/nvalloc/unix/src/osinit.c b/src/nvidia/arch/nvalloc/unix/src/osinit.c
-index 21bf082..04afe0b 100644
+index b7f3ea5..5bf8c49 100644
 --- a/src/nvidia/arch/nvalloc/unix/src/osinit.c
 +++ b/src/nvidia/arch/nvalloc/unix/src/osinit.c
 @@ -1354,10 +1354,29 @@ RmInitNvDevice(
@@ -36,7 +36,7 @@ index 21bf082..04afe0b 100644
      status->rmStatus = gpumgrStateInitGpu(pGpu);
      if (status->rmStatus != NV_OK)
 diff --git a/src/nvidia/interface/nvrm_registry.h b/src/nvidia/interface/nvrm_registry.h
-index bb8eb0d..1a9dd63 100644
+index eb6baaf..2a6abb5 100644
 --- a/src/nvidia/interface/nvrm_registry.h
 +++ b/src/nvidia/interface/nvrm_registry.h
 @@ -1072,6 +1072,17 @@

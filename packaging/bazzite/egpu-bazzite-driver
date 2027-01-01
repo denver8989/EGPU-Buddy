@@ -179,10 +179,13 @@ build(){ # one build at a time (install, boot, prebuild timer)
   mkdir -p "$W/src"; local src="NVIDIA-kernel-module-source-$PV.tar.xz" sum url=https://download.nvidia.com/XFree86/NVIDIA-kernel-module-source
   # the GTX 10 series driver (580): built from NVIDIA's installer itself, the same file the libraries come from
   case "$PV" in 580.*) src="src/NVIDIA-Linux-x86_64-$PV.run"; url="https://download.nvidia.com/XFree86/Linux-x86_64/$PV" ;; esac
+  url=$url/${src##*/}
+  # a developer beta the Driver Lab pinned (driver-lab-rules/sources.json): its recipe names GitHub's copy of the source
+  case "$(sed -n 's/^source=("\([^"]*\)".*/\1/p' "$PKG/PKGBUILD")" in https://github.com/NVIDIA/*) url=$(sed -n 's/^source=("\([^"]*\)".*/\1/p' "$PKG/PKGBUILD") ;; esac
   sum=$(sed -n "s/^sha256sums=('\([0-9a-f]*\)'.*/\1/p" "$PKG/PKGBUILD")
   if ! { [ -s "$W/$src" ] && [ "$(sha256sum "$W/$src" | cut -d' ' -f1)" = "$sum" ]; }; then
     say "downloading NVIDIA's module source $PV"
-    if ! { curl -fsSL --retry 3 -o "$W/$src.part" "$url/${src##*/}" \
+    if ! { curl -fsSL --retry 3 -o "$W/$src.part" "$url" \
            && [ "$(sha256sum "$W/$src.part" | cut -d' ' -f1)" = "$sum" ]; }; then
       drop "$W/$src.part"; say "NVIDIA source download failed or did not match its checksum"; return 5; fi
     mv "$W/$src.part" "$W/$src"
@@ -352,13 +355,15 @@ for x in d.get("deployments", []):
   --save)      # before a driver switch: a copy of the driver in use (a reflink on Bazzite's btrfs, no extra space)
     [ "$(id -u)" = 0 ] || exit 1
     [ "$(mode_now)" = full ] || { say "this Bazzite image has its own NVIDIA driver: no driver switch here"; exit 3; }
+    v=$(cut -d' ' -f1 "$EXT/.egpu-version" 2>/dev/null); PV=${v:-$PV}   # what is installed, also when an update already brought a newer recipe
     built || { say "the driver in use ($PV) is not built for kernel $K: nothing to keep for the way back"; exit 4; }
     drop "$EXT.prev"; cp -a --reflink=auto "$EXT" "$EXT.prev" || { drop "$EXT.prev"; say "could not keep a copy of the driver $PV"; exit 5; } ;;
   --put-back)  # the kept copy back in place, offline; built again only when there is no copy for this kernel (never at boot)
     [ "$(id -u)" = 0 ] || exit 1
     nv_loaded && { say "the NVIDIA driver is loaded: not swapped"; exit 6; }
     mkdir -p "$W"; rm -f "$W/auto-off2"
-    if [ "$(cat "$EXT.prev/.egpu-version" 2>/dev/null)" = "$PV $K full" ]; then
+    # EGPU_OLD_PV: the version that was kept (the recipe's folder may hold a newer one by now)
+    if [ "$(cat "$EXT.prev/.egpu-version" 2>/dev/null)" = "${EGPU_OLD_PV:-$PV} $K full" ]; then PV=${EGPU_OLD_PV:-$PV}
       rm -f "$LINK"; systemd-sysext refresh >>"$LOG" 2>&1
       systemd-sysext status 2>/dev/null | grep -qw "$NAME" && { say "the new driver could not be taken out of the running system"; ln -sfn "$EXT" "$LINK"; exit 7; }
       drop "$EXT" "$EXT.staged"; mv "$EXT.prev" "$EXT"; say "the kept driver $PV is back in place"

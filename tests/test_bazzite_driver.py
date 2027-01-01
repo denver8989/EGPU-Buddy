@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 K = "7.3.9-test.fc45.x86_64"
-V = {"615": "615.78.08", "620": "620.73.04", "beta": "620.85.02"}
+V = {"615": "615.78.08", "620": "620.85.02", "beta": "621.73.07"}
 STUBS = {
     "id": 'echo 0', "uname": f'echo {K}', "sleep": ":", "sync": ":", "ldconfig": ":", "busctl": ":", "systemctl": "exit 0", "mokutil": "echo disabled",
     "rpm": 'case "$*" in *nvidia-driver*) exit 1;; esac; exit 0', "df": 'printf "h\\nx 1 1 99999 1 /\\n"', "lspci": "echo '0000:64:00.0 0300: 10de:2f18'",
@@ -26,9 +26,9 @@ class Driver(unittest.TestCase):
         for n, b in STUBS.items(): self.w("bin/" + n, "#!/bin/bash\n" + b, True)
         lib, pay = "usr/local/lib/egpu-buddy/bazzite", "home/deck/.local/share/steamos-egpu-buddy/packaging"
         sha = hashlib.sha256(b"src").hexdigest()
-        self.beta = f"{r}/var/lib/nvegpu/driver-beta/nvidia-open-egpu-620.85.02"
+        self.beta = f"{r}/var/lib/nvegpu/driver-beta/nvidia-open-egpu-621.73.07"
         for d, v in [(f"{b}/nvidia-open-egpu-{n}", V[n]) for b in (lib, pay) for n in ("615", "620")] + [
-                (os.path.relpath(self.beta, r), V["beta"]), ("home/deck/.local/state/egpu-buddy/driver-recipes/nvidia-open-egpu-620.85.02", V["beta"])]:
+                (os.path.relpath(self.beta, r), V["beta"]), ("home/deck/.local/state/egpu-buddy/driver-recipes/nvidia-open-egpu-621.73.07", V["beta"])]:
             self.w(d + "/PKGBUILD", f"pkgver={v}\nsha256sums=('{sha}'"); self.w(d + "/LAB-RECIPE.json", "{}")
         self.w(f"{lib}/fetch-kernel-devel.py", "import sys; open(sys.argv[2], 'w').write('x')")
         self.w("etc/os-release", "ID=bazzite\nVERSION_ID=45"); self.w(f"usr/lib/modules/{K}/modules.order", ""); (r / "run").mkdir(); (r / "sys").mkdir(); (r / "var/log").mkdir()
@@ -73,6 +73,19 @@ class Driver(unittest.TestCase):
         self.assertEqual((self.live(), self.sel(), self.state()["state"]), (V["beta"], self.beta, "kept"))
         (self.r / "podman.log").unlink(); self.run_("egpu-driver-trial", "revert")   # back to the main driver, offline
         self.assertEqual((self.live(), self.sel(), self.state()["state"]), (V["620"], "nvidia-open-egpu-620", "reverted")); self.assertFalse((self.r / "podman.log").exists())
+
+    def newer_main(self):   # an EGPU Buddy update brings a newer main driver into the same folder; nothing is installed yet
+        for b in ("usr/local/lib/egpu-buddy/bazzite", "home/deck/.local/share/steamos-egpu-buddy/packaging"):
+            p = self.r / b / "nvidia-open-egpu-620/PKGBUILD"; p.write_text(p.read_text().replace(V["620"], "620.99.01"))
+
+    def test_way_back_after_the_main_driver_moved_on(self):
+        self.on615(); self.run_("egpu-driver-trial", "start"); self.assertEqual(self.run_("egpu-driver-trial", "start-beta"), 0, self.out)
+        self.newer_main(); self.run_("egpu-driver-trial", "revert")
+        self.assertEqual((self.live(), self.sel(), self.state()["state"]), (V["620"], "nvidia-open-egpu-620", "reverted"), self.out)
+
+    def test_beta_fails_on_an_older_main_driver(self):
+        self.on615(); self.run_("egpu-driver-trial", "start"); self.newer_main(); self.w("dead-" + V["beta"], "")
+        self.assertEqual(self.run_("egpu-driver-trial", "start-beta"), 7, self.out); self.assertEqual((self.live(), self.state()["state"]), (V["620"], "reverted"), self.out)
 
     def test_new_driver_does_not_come_up(self):
         self.on615(); self.w("dead-" + V["620"], ""); self.assertEqual(self.run_("egpu-driver-trial", "start"), 7, self.out)

@@ -760,12 +760,16 @@ fi
 # builds its own). A machine on 610 or 615 is not switched here: the Decky plugin offers the switch once, in Game Mode with the
 # eGPU on and no game running, and runs it through egpu-driver-trial (Safe Detach, build, attach, health check, the driver
 # before back by itself on failure).
+# a beta the main driver has overtaken (kept 620.85.02, main newer): offered like an older main driver, once per main version
+_mpv=$(sed -n 's/^pkgver=//p' "$ROOT/packaging/nvidia-open-egpu-620/PKGBUILD" 2>/dev/null || true)
+beta_old(){ local d v; d=$(cat /etc/nv-egpu-buddy/driver-dir 2>/dev/null) || return 1; case "$d" in /*) ;; *) return 1 ;; esac
+  v=$(sed -n 's/^pkgver=//p' "$d/PKGBUILD" 2>/dev/null); [ -n "$v" ] && [ -n "$_mpv" ] && [ "$v" != "$_mpv" ] && [ "$(printf '%s\n' "$v" "$_mpv" | sort -V | tail -1)" = "$_mpv" ]; }
 if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" != 1 ] && [ "${DRIVER_FAILED:-0}" != 1 ] \
    && { [ -d /home/.egpu-buddy/sysext ] || pacman -Q nvidia-open-egpu-dkms >/dev/null 2>&1; } && [ -f "$ROOT/packaging/nvidia-open-egpu-620/PKGBUILD" ]; then
   sudo rm -f /var/lib/nvegpu/driver-switch-615   # the 0.7.220 offer (615) is replaced by this one
-  _mpv=$(sed -n 's/^pkgver=//p' "$ROOT/packaging/nvidia-open-egpu-620/PKGBUILD"); _ipv=$(modinfo -F version nvidia 2>/dev/null | head -1)
-  if grep -qx 'nvidia-open-egpu-620' /etc/nv-egpu-buddy/driver-dir 2>/dev/null && [ -n "$_ipv" ] && [ "$_ipv" != "$_mpv" ]; then
-    # on an older build of the main driver (620.70.06 when the main driver became 620.73.04): the same offer, once per
+  _ipv=$(modinfo -F version nvidia 2>/dev/null | head -1)
+  if beta_old || { grep -qx 'nvidia-open-egpu-620' /etc/nv-egpu-buddy/driver-dir 2>/dev/null && [ -n "$_ipv" ] && [ "$_ipv" != "$_mpv" ]; }; then
+    # on an older build of the main driver (620.73.04 when the main driver became 620.85.02): the same offer, once per
     # new main version; the switch moves it (Safe Detach, build, attach, check, the one before back on failure)
     [ -e "/var/lib/nvegpu/driver-update-$_mpv-offered" ] || { sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 "/var/lib/nvegpu/driver-update-$_mpv-offered" && say "== the main driver is now $_mpv (this machine runs $_ipv): the plugin offers the update in Game Mode (eGPU on, no game running)"; }
   elif grep -qxE 'nvidia-open-egpu-620|nvidia-legacy-580|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620   # on 620, the GTX 10 driver or a beta
@@ -774,7 +778,8 @@ fi
 
 # Bazzite: the same offer since 0.7.326, for a machine on 615 with our driver in place
 if [ "$GPU_VENDOR" != amd ] && [ "$IS_BAZZITE" = 1 ] && [ "${DRIVER_FAILED:-0}" != 1 ] && [ -d /var/lib/nvegpu/bazzite/ext ] && ! rpm -q nvidia-driver >/dev/null 2>&1; then
-  if grep -qxE 'nvidia-open-egpu-620|nvidia-legacy-580|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620
+  if beta_old; then [ -e "/var/lib/nvegpu/driver-update-$_mpv-offered" ] || { sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 "/var/lib/nvegpu/driver-update-$_mpv-offered"; }
+  elif grep -qxE 'nvidia-open-egpu-620|nvidia-legacy-580|/.*' /etc/nv-egpu-buddy/driver-dir 2>/dev/null; then sudo rm -f /var/lib/nvegpu/driver-switch-620
   elif [ ! -e /var/lib/nvegpu/driver-switch-620-done ]; then sudo mkdir -p /var/lib/nvegpu && sudo touch /var/lib/nvegpu/driver-switch-620 && say "== driver 620 is now the main driver: the plugin offers the switch in Game Mode (eGPU on, no game running)"; fi
 fi
 

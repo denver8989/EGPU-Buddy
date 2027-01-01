@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""egpu-hdmi-link status | watch      (root; NVIDIA eGPU installs, a screen on the card's own HDMI 2.1 port, Game Mode only)
+
+NVIDIA's driver tests how fast the HDMI link can run when a screen connects and keeps that as the limit. With the TV off or
+still waking the test fails at the higher rates, and the picture is then squeezed (DSC) through the slow link: on an LG TV it
+came out as coloured noise, and neither a cable replug nor a Game Mode restart raised the limit. Loading the driver again with
+the TV on did (owner's RTX 5060 Ti, 2027-01-01: 3 lanes x 6 Gbps -> 4 x 10, clean).
+
+watch: started after Game Mode moved to an eGPU screen or a screen changed; reads the link rate from the screen itself (SCDC).
+Link fine -> ends at once. Too slow for the picture uncompressed although the screen can take it -> once the screen really
+receives the signal (it is on) and no game runs: Safe Detach + Attach, the plugin's own paths. ONE try per screen; another only
+after a good link was seen, so a cable that cannot do more never causes a loop. Ends by itself after 30 minutes."""
+import ctypes, fcntl, glob, hashlib, os, re, subprocess, sys, time
+
+SBIN = "/usr/local/sbin"
+TRIED = "/var/lib/nvegpu/hdmi-link-tried"   # the screen (EDID hash) a reconnect did not help
+LOG = "/var/log/egpu-gamemode.log"
+GBPS = {0: 0, 1: 9, 2: 18, 3: 24, 4: 32, 5: 40, 6: 48}   # SCDC / EDID FRL rate: lanes x rate
+LOCKED = {1: 0x0e, 2: 0x0e, 3: 0x1e, 4: 0x1e, 5: 0x1e, 6: 0x1e}
+
+
+def rd(p, mode="r"):
+    try:
+        with open(p, mode) as f: return f.read()
+    except OSError: return b"" if "b" in mode else ""
+
+def log(m):
+    with open(LOG, "a") as f: f.write(f"{time.strftime('%F %T')} hdmi-link: {m}\n")
+    print(m)
+
+def max_frl(edid):
+    """The fastest link the screen lists (HDMI Forum block of its EDID); 0 = no HDMI 2.1 link."""
+    for o in range(128, len(edid) - 127, 128):
+        b = edid[o:o + 128]
+        if b[0] != 2: continue
+        i, end = 4, b[2]
+        while i < min(end, 127):
+            tag, n = b[i] >> 5, b[i] & 31; d = b[i + 1:i + 1 + n]
+            if n >= 7 and ((tag == 3 and d[:3] == b"\xd8\x5d\xc4") or (tag == 7 and d[0] == 0x79)): return d[6] >> 4
+            i += n + 1
+    return 0
+
+def too_slow(rate, sink, khz):
+    """The picture cannot be uncompressed on this link (not even at 8 bit), and would fit (10 bit) on the screen's fastest."""
+    need = lambda bits: khz * bits * 3 * 18 / 16 / 1e6
+    return 0 < rate < sink <= 6 and need(8) > GBPS[rate] and need(10) <= GBPS[sink] * 1.01
+
+class Smbus(ctypes.Structure):
+    _fields_ = [("rw", ctypes.c_uint8), ("cmd", ctypes.c_uint8), ("size", ctypes.c_uint32), ("data", ctypes.c_void_p)]
+
+def reg(fd, addr, off):   # single bytes: NVIDIA's adapter ignores the register in block reads
+    d = (ctypes.c_ubyte * 34)()
+    fcntl.ioctl(fd, 0x0706, addr)
+    fcntl.ioctl(fd, 0x0720, Smbus(1, off, 2, ctypes.addressof(d)))
+    return d[0]
+
+def env_output():
+    p = subprocess.run(["pgrep", "-n", "-x", "gamescope(-wl)?"], capture_output=True, text=True).stdout.strip()
+    m = re.search(rb"(?:^|\0)OUTPUT_CONNECTOR=([^,\0]*)", rd(f"/proc/{p}/environ", "rb")) if p else None
+    return m[1].decode() if m else ""
+
+def link():
+    """None = nothing to check here; else dict(rate, sink, khz, on, id)."""
+    con = env_output()
+    if not con.startswith("HDMI-"): return None
+    for node in glob.glob(f"/sys/class/drm/card*-{con}"):
+        pci = os.path.realpath(node + "/device/device")
+        if rd(pci + "/vendor").strip() != "0x10de" or rd(node + "/status").strip() != "connected": continue
+        edid = rd(node + "/edid", "rb"); sink = max_frl(edid)
+        if not sink: return None
+        st = rd(f"/sys/kernel/debug/dri/{os.path.basename(pci)}/state")
+        khz = max([int(m) for m in re.findall(r'mode: "\d+x\d+": \d+ (\d+) ', st)] or [0])
+        for bus in glob.glob(pci + "/i2c-*"):
+            try: fd = os.open("/dev/" + os.path.basename(bus), os.O_RDWR)
+            except OSError: continue
+            try:
+                if bytes(reg(fd, 0x50, i) for i in range(8, 18)) != edid[8:18]: continue   # maker, model, serial: this screen's bus
+                rate = reg(fd, 0x54, 0x31) & 15; lanes = reg(fd, 0x54, 0x40)
+                return {"rate": rate, "sink": sink, "khz": khz, "on": rate in LOCKED and lanes & LOCKED[rate] == LOCKED[rate],
+                        "id": hashlib.sha256(edid[:128]).hexdigest()[:16]}
+            except OSError: continue
+            finally: os.close(fd)
+    return None
+
+def busy():
+    """A game, or a driver switch in progress."""
+    if subprocess.run([SBIN + "/egpu-game-running"]).returncode == 0: return True
+    try:
+        with open("/run/egpu-driver-trial.lock", "a") as f: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError: return True
+    return False
+
+def reconnect():
+    subprocess.run([SBIN + "/egpu-notify", "The TV's HDMI link came up too slow. Reconnecting the eGPU: the screen goes dark for about a minute."])
+    time.sleep(6)
+    if busy(): return False
+    r = subprocess.run([SBIN + "/egpu-gamemode-detach"]).returncode
+    if r: log(f"Safe Detach did not finish (rc {r}): left as it is"); return True
+    subprocess.run([SBIN + "/egpu-notify", "Reconnecting the eGPU: please leave it plugged in."])
+    log(f"attach rc {subprocess.run([SBIN + '/egpu-reattach']).returncode}"); return True
+
+def watch(link=link, busy=busy, reconnect=reconnect, sleep=time.sleep, tries=180):
+    good = slow = missing = 0
+    for _ in range(tries):
+        sleep(10); l = link()
+        if l is None:
+            missing += 1; slow = 0
+            if missing >= 6: return "no HDMI 2.1 screen in use"
+            continue
+        missing = 0
+        if not too_slow(l["rate"], l["sink"], l["khz"]):
+            slow = 0; good += 1 if l["on"] else 0
+            if good < 2: continue
+            if rd(TRIED).strip() == l["id"]: os.remove(TRIED)
+            return f"link fine ({GBPS.get(l['rate'], '?')} Gbps)"
+        good = 0
+        if rd(TRIED).strip() == l["id"]: return f"link slow ({GBPS[l['rate']]} of {GBPS[l['sink']]} Gbps); a reconnect did not help before: left alone"
+        slow = slow + 1 if l["on"] else 0   # on = the screen has been receiving it for 30 s, not just woken up
+        if slow < 3 or busy(): continue
+        log(f"the HDMI link runs at {GBPS[l['rate']]} Gbps, the screen can do {GBPS[l['sink']]}: reconnecting the eGPU once")
+        os.makedirs(os.path.dirname(TRIED), exist_ok=True)
+        with open(TRIED, "w") as f: f.write(l["id"] + "\n"); f.flush(); os.fsync(f.fileno())
+        if not reconnect(): os.remove(TRIED)   # a game started meanwhile: nothing was done
+        slow = 0
+    return "gave up after 30 minutes"
+
+if __name__ == "__main__":
+    a = sys.argv[1:2]
+    if os.geteuid() or rd("/etc/nv-egpu-buddy/track").strip() == "nv-gpu-buddy" or rd("/etc/nv-egpu-buddy/gpu-vendor").strip() == "amd": sys.exit(0)
+    subprocess.run(["modprobe", "i2c-dev"], capture_output=True)
+    if a == ["status"]:
+        l = link(); print({**l, "too_slow": too_slow(l["rate"], l["sink"], l["khz"])} if l else "no HDMI 2.1 screen on the eGPU in Game Mode")
+    elif a == ["watch"]:
+        m = watch(); log(m) if not m.startswith("no ") else print(m)
+    else: sys.exit(__doc__)

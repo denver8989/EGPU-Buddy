@@ -1,4 +1,9 @@
-# nvidia-open-egpu for 620.73.04 (EGPU Buddy's main driver)
+# nvidia-open-egpu for 620.85.02 (EGPU Buddy's main driver)
+
+**2027-01-01:** the main driver moved from 620.73.04 to 620.85.02: the Driver Lab's port (the changed lines of patches 160
+and 170 are the same, only their places moved). It has run on the owner's Legion Go 2 + RTX 5060 Ti (CachyOS) as the beta since
+2026-12-02. Machines on 620.73.04 are offered the update as before; one that runs the 620.85.02 beta stays as it is and counts
+as on the main driver.
 
 **2026-12-02:** the main driver moved from 620.70.06 to 620.73.04: the Driver Lab's port (grade A: every patch applies
 exactly, nothing new in the lifecycle code; ran on the owner's Legion Go 2 + RTX 5060 Ti 2026-11-21 to 11-22). Machines on

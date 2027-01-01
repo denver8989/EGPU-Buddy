@@ -1,0 +1,9 @@
+{
+  "621.73.07": {
+    "note": "NVIDIA Vulkan developer beta: not on download.nvidia.com, no checksum published by NVIDIA; pinned 2027-01-01 (the installer's own --check passes)",
+    "source": "https://github.com/NVIDIA/open-gpu-kernel-modules/archive/refs/tags/621.73.07.tar.gz",
+    "source_sha256": "652d44ce6d0f1bbd5e51e87ee0f2106ef2995d1dfb0c3302d63c40fd5d503384",
+    "run": "https://developer.nvidia.com/downloads/assets/gameworks/downloads/secure/Vulkan_Beta_Drivers/NVIDIA-Linux-x86_64-621.73.07.run",
+    "run_sha256": "d51890451e954f4a7ce987514357883de31684f77fd93601fb3fb436171121b0"
+  }
+}

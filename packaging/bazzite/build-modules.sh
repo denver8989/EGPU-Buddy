@@ -16,7 +16,7 @@ MK=(); if grep -q '^CONFIG_CC_IS_CLANG=y' "$KS/.config"; then dnf -y -q install 
 rm -rf /build; mkdir /build
 if [ -f /p/160-nvidia-580-egpu-hotplug.patch ]; then   # the GTX 10 series driver: the kernel folder of NVIDIA's installer
   dnf -y -q install tar zstd which >/dev/null; (cd /build && sh "/w/src/NVIDIA-Linux-x86_64-$V.run" --extract-only >/dev/null); S=/build/NVIDIA-Linux-x86_64-$V/kernel; KO=$S
-else tar -xf "/w/NVIDIA-kernel-module-source-$V.tar.xz" -C /build; S=/build/NVIDIA-kernel-module-source-$V; KO=$S/kernel-open; fi
+else tar -xf "/w/NVIDIA-kernel-module-source-$V.tar.xz" -C /build; S=/build/NVIDIA-kernel-module-source-$V; [ -d "$S" ] || mv "/build/open-gpu-kernel-modules-$V" "$S"; KO=$S/kernel-open; fi
 # the patch order of the PKGBUILD's prepare()
 for p in $(sed -n 's/.*-i "${srcdir}\/\([^"]*\.patch\)".*/\1/p' /p/PKGBUILD); do patch -d "$S" -Np1 -i "/p/$p" >/dev/null; echo "patched: $p"; done
 make -C "$S" modules -j"$(nproc)" SYSSRC="$KS" SYSOUT="$KS" IGNORE_PREEMPT_RT_PRESENCE=1 "${MK[@]}" >/build/make.log 2>&1 || { tail -40 /build/make.log; exit 3; }
