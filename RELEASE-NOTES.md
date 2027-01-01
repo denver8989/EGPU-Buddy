@@ -1,3 +1,9 @@
+0.7.337 — A lower resolution you pick stays.
+
+- Fixed: picking 1080p in Steam's display settings on a 4K screen went back to 4K after two seconds. Your pick now stays until Game Mode restarts. (Game Mode, every graphics card.)
+- Fixed: a resolution picked in EGPU Buddy's Screen settings also went back to the screen's best one. It now stays, also after a restart. (Game Mode, NVIDIA.)
+- Tested in a simulation of Steam's display settings, not on a TV yet.
+
 0.7.336 — SteamOS stays read-only during installs and updates.
 
 - Improved: on SteamOS, EGPU Buddy's own programs now live in a folder that system updates keep, and SteamOS no longer has to be unlocked to install or update. The first update from an older version may still unlock it once. (SteamOS, every graphics card.)

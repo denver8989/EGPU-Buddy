@@ -2962,8 +2962,10 @@ class Plugin:
 
     async def get_game_res(self):
         # skip: the eGPU ultrawide session draws Steam on its own nested canvas (corruption workaround): Steam's screen mode
-        # is left to it there
-        return {"enabled": _settings().get("game_res_native", True), "skip_mode": bool(_gamescope_env("NV_EGPU_GAMESCOPE_NESTED_WIDTH"))}
+        # is left to it there. Also a screen with its own resolution picked in Screen settings (it went back to the best one)
+        conn = _gamescope_env("OUTPUT_CONNECTOR").split(",")[0]
+        return {"enabled": _settings().get("game_res_native", True), "skip_mode": bool(_gamescope_env("NV_EGPU_GAMESCOPE_NESTED_WIDTH"))
+                or bool(conn and os.path.exists(SCREEN_MODE + conn))}
 
     async def set_game_res(self, enabled: bool):
         d = _settings(); d["game_res_native"] = bool(enabled); _save_settings(d)

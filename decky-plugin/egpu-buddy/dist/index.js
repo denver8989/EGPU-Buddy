@@ -2636,6 +2636,7 @@ const pbFields = (buf) => {
 };
 const pbGet = (fs, n) => fs.filter(([f]) => f === n).map(([, v]) => v);
 const modeTried = new Set(); // one attempt per screen and mode: Game Mode may run a requested mode as another one
+const modeReached = new Set(); // screens seen on their best mode: a chosen mode other than that is the user's own pick
 async function applyBestScreenModes() {
     const dm = window.SteamClient?.System?.DisplayManager;
     if (!dm?.GetState || !dm?.SetMode)
@@ -2655,11 +2656,15 @@ async function applyBestScreenModes() {
         if (pbGet(f, 6)[0] || !pbGet(f, 5)[0] || !modes.length)
             continue; // the built-in screen is Steam's own business
         const best = modes.sort((a, b) => b.rate - a.rate || b.area - a.area)[0];
-        if (pbGet(f, 7)[0] && pbGet(f, 10)[0] === best.id)
-            continue; // already on it
         // a mode set changes the display state, which calls this again: never ask twice (it looped when Game Mode ran the
         // requested mode as a slightly different one)
         const tried = `${new TextDecoder().decode(pbGet(f, 3)[0] ?? new Uint8Array())}|${best.key}`;
+        if (pbGet(f, 7)[0] && pbGet(f, 10)[0] === best.id) {
+            modeReached.add(tried);
+            continue;
+        } // already on it
+        if (pbGet(f, 7)[0] && modeReached.has(tried))
+            continue; // 1080p picked in Steam on a 4K TV went back to 4K after 2 s
         if (modeTried.has(tried))
             continue;
         modeTried.add(tried);
