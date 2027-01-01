@@ -1,5 +1,7 @@
 """Safe Detach may finish and the GPU return between two Decky polls."""
 import asyncio
+import fcntl
+import subprocess
 import json
 from pathlib import Path
 import runpy
@@ -35,8 +37,38 @@ class DetachStatus(unittest.TestCase):
         for state in ("DETACHING", "DO_NOT_UNPLUG", "FAILED", "SWITCHING"):
             current = {"state": state}
             self.path.write_text(json.dumps(current))
+            self.assertEqual(self.settle(), current)
+            self.assertEqual(self.settle(dock=False), current)
             self.assertEqual(self.settle("0000:03:00.0"), current)
             self.assertEqual(json.loads(self.path.read_text()), current)
+
+    def test_busy_writer_suppresses_stale_permission(self):
+        with self.path.open() as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX)
+            self.assertEqual(self.settle(), {})
+            self.assertEqual(self.settle("0000:03:00.0"), {})
+            self.assertEqual(json.loads(self.path.read_text()), self.safe)
+
+    def test_operation_after_last_read(self):
+        script = Path(__file__).resolve().parents[1] / "system/usr/local/sbin/egpu-generic"
+        command = script.read_text().split("status(){ ", 1)[1].split(";", 1)[0]
+        load = json.load
+        for state in ("DETACHING", "DO_NOT_UNPLUG", "FAILED"):
+            self.path.write_text(json.dumps(self.safe))
+            args = [str(self.path.parent), state, "new"]
+
+            def race(f):
+                snapshot = load(f)
+                probe = command.replace("flock ", "flock -n ")
+                result = subprocess.run(["bash", "-c", "ST=$0; " + probe, *args], timeout=3)
+                self.assertEqual(result.returncode, 1)
+                return snapshot
+
+            with patch("json.load", side_effect=race) as read:
+                self.assertEqual(self.settle("0000:03:00.0")["state"], "ATTACHED")
+            read.assert_called_once()
+            subprocess.run(["bash", "-c", "ST=$0; " + command, *args], timeout=3, check=True)
+            self.assertEqual(json.loads(self.path.read_text())["state"], state)
 
     def test_builtin_nvidia(self):
         self.g["_track"] = lambda: True

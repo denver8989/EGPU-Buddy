@@ -33,7 +33,7 @@ log(){ printf '%s desktop-detach: %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 dlog(){ log "$*"; printf '%s\n' "$*" >> $ST/gm-driver.log; }; rm -f $ST/gm-driver.log $ST/gm-dmabuf.log
 as_deck(){ runuser -u deck -- env $RUNENV "$@"; }
 # the desktop app reads the user's status file; it is gone while the session is down, so /run/nvegpu carries it too
-status(){ printf '{"state":"%s","message":"%s"}\n' "$1" "$2" > $ST/gm-status.json
+status(){ printf '{"state":"%s","message":"%s"}\n' "$1" "$2" | flock "$ST/gm-status.json" tee "$ST/gm-status.json" >/dev/null
   [ -d /run/user/$U ] && { mkdir -p /run/user/$U/nv-egpu-buddy; cp $ST/gm-status.json /run/user/$U/nv-egpu-buddy/safe-detach-status.json; chown -R deck: /run/user/$U/nv-egpu-buddy; } 2>/dev/null; }
 DM_STOPPED=0; FBCON=""
 HANDOFF=/run/user/$U/nv-egpu-buddy/detach-handoff-active   # the monitor wake guard and display failover stand aside

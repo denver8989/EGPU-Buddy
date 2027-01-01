@@ -4,6 +4,7 @@ Talks only to the NV-EGPU-Buddy system helpers; no Go Hub, no LACT daemon.
 """
 import asyncio
 import base64
+import fcntl
 import hashlib
 import json
 import glob
@@ -725,15 +726,19 @@ def _settle_detach_status(st, bdf, dock_present):
     elif not bdf and not dock_present:
         settled = {"state": "IDLE", "message": "eGPU disconnected."}
     else:
-        return st
-    current = _json(GM_STATUS)
-    if current != st:
-        return current
+        settled = None
+    # Shell writers take the same lock before truncating the status.
     try:
-        with open(GM_STATUS, "w") as f:
-            json.dump(settled, f)
-    except OSError:
-        pass
+        with open(GM_STATUS, "r+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current = json.load(f)
+            if settled is None or current != st:
+                return current
+            f.seek(0)
+            f.write(json.dumps(settled))
+            f.truncate()
+    except (OSError, ValueError):
+        return {}
     return settled
 
 
