@@ -26,6 +26,7 @@ IS_BAZZITE=0; case "${ID:-} ${NAME:-}" in *[Bb]azzite*) IS_BAZZITE=1;; esac
 DRIVER_OK=$ARCH_LIKE; [ $IS_BAZZITE = 1 ] && DRIVER_OK=1
 SUPPORTED=0; { [ $ARCH_LIKE = 1 ] || [ $IS_BAZZITE = 1 ]; } && SUPPORTED=1
 IMMUTABLE=0; command -v steamos-readonly >/dev/null 2>&1 && IMMUTABLE=1
+. "$ROOT/packaging/buddy-paths.sh"
 STOCK_SESSION=""; for s in /usr/lib/steamos/gamescope-session /usr/bin/gamescope-session /usr/bin/gamescope-session-plus; do [ -f "$s" ] && { STOCK_SESSION=$s; break; }; done
 HAS_TOOLCHAIN=0; command -v meson >/dev/null && command -v ninja >/dev/null && command -v cc >/dev/null && command -v cmake >/dev/null && HAS_TOOLCHAIN=1
 HAS_DECKY=0; [ -d "$HOME/homebrew/plugins" ] && HAS_DECKY=1
@@ -63,9 +64,7 @@ if [ "$ACTION" = uninstall ]; then
   ask "$banner
 
 Remove SteamOS EGPU Buddy and restore the backed-up originals?" || exit 0
-  [ $IMMUTABLE = 1 ] && sudo steamos-readonly disable
   if bash "$ROOT/uninstall.sh" >>"$LOG" 2>&1; then msg "Uninstalled. Reboot to return to the stock session."; else err "Uninstall reported errors; see $LOG"; fi
-  [ $IMMUTABLE = 1 ] && sudo steamos-readonly enable
   exit 0
 fi
 
@@ -79,8 +78,8 @@ INST=$(cat /etc/nv-egpu-buddy/version 2>/dev/null | head -1)
 # this installer's own version, read again: $THISVER above is replaced by the OS's VERSION where /etc/os-release has one
 THISVER=$(cat "$ROOT/VERSION" 2>/dev/null || echo dev)
 if [ -n "$INST" ] && [ "${EGPU_REINSTALL_OK:-0}" != 1 ]; then
-  _complete=1; [ -x /usr/local/sbin/nv-egpu-buddy-privileged ] || _complete=0
-  [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" = nv-gpu-buddy ] || [ -x /usr/local/sbin/egpu-gamemode-detach ] || _complete=0
+  _complete=1; [ -x $BUDDY_PREFIX/sbin/nv-egpu-buddy-privileged ] || _complete=0
+  [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" = nv-gpu-buddy ] || [ -x $BUDDY_PREFIX/sbin/egpu-gamemode-detach ] || _complete=0
   _pv=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$HOME/homebrew/plugins/EGPU-Buddy/plugin.json" 2>/dev/null | head -1)
   _parts="Installed now:
   - System integration: $INST$([ $_complete = 1 ] || echo ' (files are missing)')
@@ -204,11 +203,9 @@ fi
 # ---------------------------------------------------------------- install with progress
 run_install(){
   say "== SteamOS EGPU Buddy $VERSION install: $sel"
-  [ $IMMUTABLE = 1 ] && { say "disabling read-only root"; sudo steamos-readonly disable; }
   export EGPU_COMPONENTS="$sel" STOCK_GAMESCOPE_SESSION="$STOCK_SESSION" EGPU_PREBUILT_GAMESCOPE="$ROOT/prebuilt/gamescope-gbm" EGPU_AUTO_YES="${EGPU_AUTO_YES:-0}"
   args=(); want gamescope || args+=(--no-gamescope); want driver && args+=(--with-driver)
   bash "$ROOT/install.sh" "${args[@]}"; rc=$?
-  [ $IMMUTABLE = 1 ] && sudo steamos-readonly enable
   # keep a copy so the uninstaller works without the release file
   mkdir -p "$HOME/.local/share/applications"
   printf '[Desktop Entry]\nType=Application\nName=SteamOS EGPU Buddy Uninstaller\nExec=%s/.local/share/steamos-egpu-buddy/installer/steamos-egpu-buddy --uninstall\nIcon=dialog-warning\nCategories=System;\n' "$HOME" > "$HOME/.local/share/applications/steamos-egpu-buddy-uninstall.desktop"
@@ -223,11 +220,11 @@ if [ $GUI = 1 ]; then
 else
   run_install; rc=$?
 fi
-if [ "$rc" = 0 ] && [ $ADV = 1 ] && ! /usr/local/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1; then
-  if ask "$(/usr/local/sbin/egpu-kernel-cmdline --check 2>&1)
+if [ "$rc" = 0 ] && [ $ADV = 1 ] && ! $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1; then
+  if ask "$($BUDDY_PREFIX/sbin/egpu-kernel-cmdline --check 2>&1)
 
 Add the required kernel parameters to your bootloader configuration now? (backup kept; you must reboot before plugging the eGPU in)"; then
-    sudo /usr/local/sbin/egpu-kernel-cmdline --apply >>"$LOG" 2>&1 && msg "Kernel parameters written. Reboot before connecting the eGPU." || err "Could not write the kernel parameters; see $LOG and README 'Kernel command line'."
+    sudo $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --apply >>"$LOG" 2>&1 && msg "Kernel parameters written. Reboot before connecting the eGPU." || err "Could not write the kernel parameters; see $LOG and README 'Kernel command line'."
   fi
 fi
 if [ "$rc" = 0 ]; then

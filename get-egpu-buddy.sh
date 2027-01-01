@@ -22,7 +22,7 @@ VER=${TAG#v}; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # before anything is downloaded. Same version and complete: nothing to do unless a repair is wanted. Any other installed
 # version: the installer below asks whether to update (or go back). Nothing is changed by this check.
 INST=$(head -1 /etc/nv-egpu-buddy/version 2>/dev/null || true)
-if [ -n "$INST" ] && [ "$INST" = "$VER" ] && [ -x /usr/local/sbin/nv-egpu-buddy-privileged ]; then
+if [ -n "$INST" ] && [ "$INST" = "$VER" ] && { [ -x /usr/local/sbin/nv-egpu-buddy-privileged ] || [ -x /opt/egpu-buddy/sbin/nv-egpu-buddy-privileged ]; }; then
   say "== EGPU Buddy $INST is already installed, and it is the latest release"
   echo "   You do not need to install it again: the Game Mode plugin, the .run installer and this command all install"
   echo "   the same files, so one of them is enough. Updates are offered in the Game Mode plugin and the desktop app."

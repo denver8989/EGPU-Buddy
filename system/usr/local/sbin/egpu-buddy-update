@@ -43,7 +43,6 @@ for n in pkgcache modcache; do [ -d "$SYSDIR/$n" ] && { rm -rf "$SYSDIR.$n-keep"
 rm -rf "$SYSDIR"; mkdir -p "$SYSDIR"; tar -xzf "$T/$TGZ" -C "$SYSDIR" --strip-components=1
 for n in pkgcache modcache; do [ -d "$SYSDIR.$n-keep" ] && { rm -rf "$SYSDIR/$n"; mv "$SYSDIR.$n-keep" "$SYSDIR/$n"; }; done
 chown -R "$U": "$SYSDIR"
-RO=$(command -v steamos-readonly || true); [ -n "$RO" ] && "$RO" disable
 # each "== stage" line of the installer moves the progress bar on (about 15 of them)
 rc=1; pct=20
 while IFS= read -r line; do printf '%s\n' "$line"
@@ -52,7 +51,6 @@ while IFS= read -r line; do printf '%s\n' "$line"
 # included, read as rc 1 - GitHub issue #4)
 done < <(set +e; cd "$SYSDIR" || exit; env EGPU_TARGET_USER="$U" HOME="$H" EGPU_AUTO_YES=1 EGPU_COMPONENTS=core,session,gamescope,bootpolicy,desktopapp \
   EGPU_PREBUILT_GAMESCOPE="$SYSDIR/prebuilt/gamescope-gbm" bash install.sh 2>&1 | sed -u 's/\x1b\[[0-9;]*m//g'; echo "__rc=${PIPESTATUS[0]}")
-[ -n "$RO" ] && "$RO" enable
 say "system integration: install.sh rc=$rc"
 if [ -d "$PLUGIN" ] && [ -f "$T/$ZIP" ]; then
   st running 90 "Installing the Decky plugin"; mkdir -p "$T/p"; (cd "$T/p" && python3 -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(".")' "$T/$ZIP")

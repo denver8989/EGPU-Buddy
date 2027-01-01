@@ -83,9 +83,9 @@ say "== preflight ($COMPONENTS)"
 . /etc/os-release 2>/dev/null || true
 # Bazzite gets its own branches below (gamescope, driver); every other system never enters them
 IS_BAZZITE=0; case "${ID:-} ${NAME:-}" in *[Bb]azzite*) IS_BAZZITE=1 ;; esac
+. "$ROOT/packaging/buddy-paths.sh"
 if [ "${ID:-}" = steamos ] && [ "$MODE" = install ]; then
-  echo "note: SteamOS (experimental): OS updates replace /usr; the self-heal service re-applies this integration at the next boot"
-  echo "      from the copy kept in your home, restores cached packages and kernel modules, and rebuilds the driver if headers exist."
+  echo "SteamOS: installing helpers in $BUDDY_PREFIX. Boot repair uses the copy in your home."
 fi
 for c in systemctl udevadm lspci; do command -v $c >/dev/null || { echo "missing $c"; exit 1; }; done
 lspci -Dn | grep -qE '0300: 10de:' || echo "note: no NVIDIA GPU on the bus right now (fine, it is hot-pluggable)"
@@ -118,9 +118,8 @@ if [ "$MODE" = install ] && untested=$(bash "$ROOT/system/usr/local/sbin/egpu-de
   sudo mkdir -p /etc/nv-egpu-buddy && sudo touch /etc/nv-egpu-buddy/accepted-untested 2>/dev/null || true
   echo
 fi
-# stock SteamOS ships pacman without an initialised keyring: every package operation then fails ("keyring is not
-# writable / required key missing"). Initialise and populate it once (seen on a Legion Go, SteamOS, 2026-09-18).
-if [ "$MODE" = install ] && command -v pacman-key >/dev/null 2>&1 && ! sudo pacman-key --list-keys >/dev/null 2>&1; then
+[ "$MODE" != install ] || buddy_check_prefix || exit 22
+if [ "$MODE" = install ] && [ "$BUDDY_PREFIX" = /usr/local ] && command -v pacman-key >/dev/null 2>&1 && ! sudo pacman-key --list-keys >/dev/null 2>&1; then
   say "== initialising the pacman keyring (first package operation on this system)"
   { sudo pacman-key --init && sudo pacman-key --populate; } >/dev/null 2>&1 || echo "warning: could not initialise the pacman keyring; package steps will fail"
 fi
@@ -134,7 +133,7 @@ if [ "$GPU_VENDOR" != amd ] && ! command -v steamos-readonly >/dev/null 2>&1 && 
 fi
 # USB4 / Thunderbolt stack: the eGPU arrives over it (AMD USB4 and Intel Thunderbolt share the kernel driver + boltd)
 if [ "$MODE" = install ]; then
-  if ! command -v boltctl >/dev/null 2>&1 && command -v pacman >/dev/null 2>&1; then say "== installing bolt (Thunderbolt/USB4 device manager)"; sudo pacman -S --needed --noconfirm bolt >/dev/null || echo "warning: could not install bolt"; fi
+  if [ "$BUDDY_PREFIX" = /usr/local ] && ! command -v boltctl >/dev/null 2>&1 && command -v pacman >/dev/null 2>&1; then say "== installing bolt (Thunderbolt/USB4 device manager)"; sudo pacman -S --needed --noconfirm bolt >/dev/null || echo "warning: could not install bolt"; fi
   sudo modprobe thunderbolt 2>/dev/null || true
   if [ -d /sys/bus/thunderbolt/devices/domain0 ]; then say "== USB4/Thunderbolt controller present ($(cat /sys/bus/thunderbolt/devices/domain0/security 2>/dev/null || echo ?) security level)"
   else echo "WARNING: no USB4/Thunderbolt controller is visible to the kernel. Enable USB4 / Thunderbolt in the firmware (BIOS) settings, then reboot; the eGPU cannot attach without it."; fi
@@ -191,7 +190,6 @@ if [ "$MODE" = install ] && [ -f "$OT_TOOL" ] && OT=$(bash "$OT_TOOL" detect 2>/
 fi
 
 # ---- file map ------------------------------------------------------------------------------------
-map_dest(){ case "$1" in system/*) echo "/${1#system/}";; user/*) echo "$USER_HOME/${1#user/}";; esac; }
 in_scope(){ # component gating by path
   case "$1" in
     system/usr/local/sbin/egpu-conditional-session|system/etc/systemd/system/egpu-conditional-session.service) want bootpolicy;;
@@ -228,7 +226,13 @@ BZX=(); [ "$IS_BAZZITE" = 1 ] && BZX=(
   -e "s#$ICD/nvidia_icd\\.json#$ICD/nvidia_icd.x86_64.json#g" -e "/radeon_icd\\.\\(\\*\\|x86_64\\)/!s#$ICD/radeon_icd\\.json#$ICD/radeon_icd.x86_64.json#g"
   -e "s#/usr/lib/libnvidia-ml#/usr/lib64/libnvidia-ml#g" -e "s#/usr/lib32/libnvidia-ml#/usr/lib/libnvidia-ml#g"
   -e "s#/usr/lib/gbm/nvidia-drm_gbm\\.so#/usr/lib64/gbm/nvidia-drm_gbm.so#g")
-templ(){ sed "${UIDX[@]}" "${STX[@]}" "${BZX[@]}" -e "s|/home/deck|$USER_HOME|g" -e "s|^deck ALL=|$USER_NAME ALL=|" -e "s|runuser -u deck |runuser -u $USER_NAME |g" -e "s|chown \\(-R \\)\\{0,1\\}deck:deck |chown \\1$USER_NAME:$USER_GROUP |g" -e "s|chown -R deck: |chown -R $USER_NAME: |g" -e "s|^Environment=STOCK_GAMESCOPE_SESSION=.*|Environment=STOCK_GAMESCOPE_SESSION=${STOCK:-/usr/lib/steamos/gamescope-session}|"; }
+if [ "$BUDDY_PREFIX" != /usr/local ]; then
+  STX+=(-e '/export PATH=/s|/opt/egpu-buddy/sbin:/opt/egpu-buddy/bin:|&/usr/local/sbin:/usr/local/bin:|g')
+  STX+=(-e '/^RequiresMountsFor=.*steamos-egpu-buddy$/s|$| /opt/egpu-buddy|')
+  # systemd-run checks the executable before queuing the unit, even with --no-block.
+  STX+=(-e 's|RUN+="/usr/bin/systemd-run --no-block /opt/egpu-buddy/|RUN+="/usr/bin/systemd-run --no-block --property=RequiresMountsFor=/opt/egpu-buddy /usr/bin/env /opt/egpu-buddy/|g')
+fi
+templ(){ sed -e "s|/usr/local/|$BUDDY_PREFIX/|g" "${UIDX[@]}" "${STX[@]}" "${BZX[@]}" -e "s|/home/deck|$USER_HOME|g" -e "s|^deck ALL=|$USER_NAME ALL=|" -e "s|runuser -u deck |runuser -u $USER_NAME |g" -e "s|chown \\(-R \\)\\{0,1\\}deck:deck |chown \\1$USER_NAME:$USER_GROUP |g" -e "s|chown -R deck: |chown -R $USER_NAME: |g" -e "s|^Environment=STOCK_GAMESCOPE_SESSION=.*|Environment=STOCK_GAMESCOPE_SESSION=${STOCK:-/usr/lib/steamos/gamescope-session}|"; }
 differs(){ [ -f "$2" ] || return 0; ! cmp -s <(templ < "$ROOT/$1") "$2"; }
 
 if [ "$MODE" = check ]; then
@@ -237,10 +241,14 @@ if [ "$MODE" = check ]; then
   echo "$n file(s) differ or are missing"; exit 0
 fi
 
-# ---- SteamOS: a merged driver extension makes ALL of /usr read-only ------------------------------
-# On SteamOS /usr/local is part of the system partition (no separate mount), and a merged system extension turns /usr
-# into a read-only overlay: a second install then fails with "Read-only file system" (seen on a real device, 0.7.21).
-# So: unmerge for the duration of the install, and merge again on EVERY way out. Not while the driver is in use.
+if [ "$BUDDY_PREFIX" = /opt/egpu-buddy ]; then
+  sudo bash -ec "$(declare -f map_dest buddy_check_destinations)"'
+    BUDDY_PREFIX=$1 USER_HOME=$2 TS=$3
+    shift 3
+    buddy_check_destinations "$@"
+  ' bash "$BUDDY_PREFIX" "$USER_HOME" "$TS" "${FILES[@]}"
+fi
+
 # A new NVIDIA install (no patched driver on this machine yet, none chosen) starts on the main driver 620. Machines already
 # on 610 or 615 keep it until they take the plugin's switch (Safe Detach, build, health check, automatic return).
 # ...unless a GTX 10 series card is connected: those only run on NVIDIA's 580 driver (0.7.334, packaging/nvidia-legacy-580).
@@ -263,16 +271,7 @@ fi
 # the chosen driver: a name under packaging/, or a Driver Lab beta's own folder (/var/lib/nvegpu/driver-beta/...)
 drvdir(){ local d; d=$(cat /etc/nv-egpu-buddy/driver-dir 2>/dev/null || echo nvidia-open-egpu); case "$d" in /*) echo "$d" ;; *) echo "$ROOT/packaging/$d" ;; esac; }
 SYSEXT_TOOL="$(drvdir)/install-steamos-sysext.sh"; [ -f "$SYSEXT_TOOL" ] || SYSEXT_TOOL="$ROOT/packaging/nvidia-open-egpu/install-steamos-sysext.sh"
-# SteamOS keeps the system partition read-only. The Decky plugin disables that around the install,
-# but running this script directly (from the .run, or by hand) did not — it unmerged the driver
-# extension, started writing, and failed at the first file with "Read-only file system", leaving a
-# half-installed system. Do it here so every route works the same way.
-if command -v steamos-readonly >/dev/null 2>&1 && [ "$(steamos-readonly status 2>/dev/null)" = enabled ]; then
-  say "== SteamOS: making the system partition writable for the install"
-  sudo steamos-readonly disable >/dev/null 2>&1 || true
-  trap 'sudo steamos-readonly enable >/dev/null 2>&1 || true' EXIT
-fi
-if command -v steamos-readonly >/dev/null 2>&1 && grep -q '^sysext /usr ' /proc/mounts 2>/dev/null; then
+if want driver && [ "$GPU_VENDOR" != amd ] && command -v steamos-readonly >/dev/null 2>&1 && grep -q '^sysext /usr ' /proc/mounts 2>/dev/null; then
   # "the driver is loaded" is not the same as "the eGPU is in use". A machine that booted with the
   # eGPU attached has the modules loaded with nothing using them, and refusing there meant the only
   # way to update was to unplug — which on an unprotected port resets the machine. So: if nothing is
@@ -334,7 +333,7 @@ if [ "$GPU_VENDOR" = amd ] && [ "$MODE" = install ]; then
       fi
     fi
     # CachyOS / Arch: never while pacman is working (another install, an update, a build ending in pacman)
-    if command -v pacman >/dev/null 2>&1 && pacman -Q nvidia-open-egpu-dkms >/dev/null 2>&1; then
+    if [ "$BUDDY_PREFIX" = /usr/local ] && command -v pacman >/dev/null 2>&1 && pacman -Q nvidia-open-egpu-dkms >/dev/null 2>&1; then
       if [ -e /var/lib/pacman/db.lck ]; then
         echo "note: pacman is busy (another install or update): the NVIDIA driver package is left in place; run this install again when it is done"
       else
@@ -376,13 +375,13 @@ cd '$SYS_TMP'; find . -type f | while read -r f; do d=\"\${f#.}\"; mkdir -p \"\$
 rm -f /etc/sudoers.d/steamos-egpu-buddy   # pre-0.7.23 name: sorted BEFORE /etc/sudoers.d/wheel, which then outranked it
 rm -f /etc/udev/rules.d/60-egpu-nvidia-powerpin.rules   # pre-0.7.80 name: ran BEFORE 71-nvidia.rules, which set the GPU back to auto
 [ -f /etc/sudoers.d/zz-steamos-egpu-buddy ] && { chmod 0440 /etc/sudoers.d/zz-steamos-egpu-buddy; visudo -cf /etc/sudoers.d/zz-steamos-egpu-buddy >/dev/null; }
-chmod 0755 /usr/local/sbin/egpu-* /usr/local/sbin/nv-egpu-buddy-* /usr/local/bin/nv-egpu-offset-helper 2>/dev/null || true
-[ -x /usr/local/sbin/egpu-dm-session ] && /usr/local/sbin/egpu-dm-session migrate >/dev/null 2>&1
+chmod 0755 $BUDDY_PREFIX/sbin/egpu-* $BUDDY_PREFIX/sbin/nv-egpu-buddy-* $BUDDY_PREFIX/bin/nv-egpu-offset-helper 2>/dev/null || true
+[ -x $BUDDY_PREFIX/sbin/egpu-dm-session ] && $BUDDY_PREFIX/sbin/egpu-dm-session migrate >/dev/null 2>&1
 mkdir -p /etc/nv-egpu-buddy /var/lib/nvegpu; rm -f /var/lib/nvegpu/handheld-screen.json; echo '$VER' > /etc/nv-egpu-buddy/version; echo '$GPU_VENDOR' > /etc/nv-egpu-buddy/gpu-vendor
 # reloads are conveniences (a reboot applies everything); they have nothing to talk to in a chroot/container
 udevadm control --reload >/dev/null 2>&1 || true; udevadm trigger --subsystem-match=pci --action=change >/dev/null 2>&1 || true
 systemctl daemon-reload >/dev/null 2>&1 || true
-[ -f /etc/systemd/system/egpu-dm-watch.path ] && { { [ \"\$(/usr/local/sbin/egpu-detect --device 2>/dev/null)\" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ] || { command -v steamos-readonly >/dev/null 2>&1 && [ \"\$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)\" != amd ]; }; } && systemctl enable --now egpu-dm-watch.path >/dev/null 2>&1 || systemctl disable --now egpu-dm-watch.path >/dev/null 2>&1; }
+[ -f /etc/systemd/system/egpu-dm-watch.path ] && { { [ \"\$($BUDDY_PREFIX/sbin/egpu-detect --device 2>/dev/null)\" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ] || { command -v steamos-readonly >/dev/null 2>&1 && [ \"\$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)\" != amd ]; }; } && systemctl enable --now egpu-dm-watch.path >/dev/null 2>&1 || systemctl disable --now egpu-dm-watch.path >/dev/null 2>&1; }
 [ -f /etc/systemd/system/egpu-amd-presleep.service ] && { [ \"\$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)\" = amd ] && systemctl enable egpu-amd-presleep.service >/dev/null 2>&1 || systemctl disable egpu-amd-presleep.service >/dev/null 2>&1; }
 for u in egpu-mount egpu-boot-enumerate egpu-conditional-session egpu-buddy-selfheal egpu-buddy-resume egpu-buddy-shutdown egpu-driver-trial-boot egpu-decky-guard egpu-flight-recorder; do [ -f /etc/systemd/system/\$u.service ] && systemctl enable \$u.service >/dev/null; done
 # watches for the session shim marking the GBM-scanout gamescope as crashing on this OS build (a .path unit, not a .service)
@@ -403,7 +402,7 @@ systemctl try-restart egpu-touchpad.service egpu-legion-pad.service >/dev/null 2
 # the shutdown teardown only acts in its ExecStop: start it now so it already covers the next power-off (no reboot needed)
 systemctl start egpu-buddy-shutdown.service >/dev/null 2>&1 || true
 # hardware check: undo what an earlier version got wrong on this machine (e.g. a ROG Ally set up with Legion Go 2 addresses)
-[ -x /usr/local/sbin/egpu-hw-repair ] && /usr/local/sbin/egpu-hw-repair >/dev/null 2>&1 || true
+[ -x $BUDDY_PREFIX/sbin/egpu-hw-repair ] && $BUDDY_PREFIX/sbin/egpu-hw-repair >/dev/null 2>&1 || true
 if [ -f /etc/pacman.conf ]; then
   # pin the NVIDIA userspace to the patched modules' version: append to an existing IgnorePkg line, never replace it
   for pk in nvidia-utils lib32-nvidia-utils opencl-nvidia lib32-opencl-nvidia; do
@@ -421,8 +420,8 @@ userctl try-restart egpu-wake-guard.service egpu-screen-watch.service egpu-displ
 # ROG Ally / XG Mobile: a desktop login pin left behind by an older version (a cable pull on the desktop did not release it,
 # 0.7.136) sent every "Return to Gaming Mode" back to the desktop. Released now if nothing needs it (no eGPU attached, no
 # Safe Detach running, no boot-desktop opt-in), so the update itself fixes a machine already in that state.
-want core && sudo bash -c '{ [ "$(/usr/local/sbin/egpu-detect --device 2>/dev/null)" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ]; } &&
-  [ -x /usr/local/sbin/egpu-dm-session ] && /usr/local/sbin/egpu-dm-session release-stale' 2>/dev/null | sed 's/^/login session pin: /' || true
+want core && sudo bash -c '{ [ "$($1/sbin/egpu-detect --device 2>/dev/null)" = rog-ally ] || [ -e /var/lib/nvegpu/xg-mobile-seen ]; } &&
+  [ -x $1/sbin/egpu-dm-session ] && $1/sbin/egpu-dm-session release-stale' _ "$BUDDY_PREFIX" 2>/dev/null | sed 's/^/login session pin: /' || true
 want core && { userctl enable egpu-display-failover.service; userctl enable --now egpu-wake-guard.service; userctl enable --now egpu-screen-watch.service; } >/dev/null 2>&1 || true
 
 # ---- gamescope with GBM scan-out (NVIDIA scan-out corruption fix) --------------------------------
@@ -445,18 +444,18 @@ fi
 # Valve's CEC service (cecd, linux-cec, LGPL-2.1+) where the system has none (SteamOS ships it): installed, never started
 # here. Turning on "TV remote (CEC)" grants the CEC / input-device access and starts it (egpu-screen tvset); off: undone.
 if [ ! -e /usr/lib/systemd/user/cecd.service ] && [ -x "$ROOT/prebuilt/cecd/usr/bin/cecd" ] && ! ldd "$ROOT/prebuilt/cecd/usr/bin/cecd" 2>/dev/null | grep -q 'not found'; then
-  sudo install -D -m755 "$ROOT/prebuilt/cecd/usr/bin/cecd" /usr/local/lib/egpu-buddy/cecd/cecd
-  sudo install -D -m644 "$ROOT/prebuilt/cecd/LICENSE" /usr/local/lib/egpu-buddy/cecd/LICENSE 2>/dev/null || true
+  sudo install -D -m755 "$ROOT/prebuilt/cecd/usr/bin/cecd" $BUDDY_PREFIX/lib/egpu-buddy/cecd/cecd
+  sudo install -D -m644 "$ROOT/prebuilt/cecd/LICENSE" $BUDDY_PREFIX/lib/egpu-buddy/cecd/LICENSE 2>/dev/null || true
   sudo mkdir -p /etc/systemd/user
   printf '%s\n' "[Unit]" "Description=Consumer Electronics Control (CEC) Daemon (Valve's cecd, bundled by EGPU Buddy)" "" "[Service]" \
-    "Type=notify-reload" "BusName=com.steampowered.CecDaemon1" "Environment=RUST_LOG=info" "ExecStart=/usr/local/lib/egpu-buddy/cecd/cecd -e" "" \
+    "Type=notify-reload" "BusName=com.steampowered.CecDaemon1" "Environment=RUST_LOG=info" "ExecStart=$BUDDY_PREFIX/lib/egpu-buddy/cecd/cecd -e" "" \
     "[Install]" "WantedBy=graphical-session.target" | sudo tee /etc/systemd/user/cecd.service >/dev/null
   say "== Valve's CEC service bundled ($(cat "$ROOT/prebuilt/cecd/BUILT-FROM" 2>/dev/null)); used once 'TV remote (CEC)' is on"
 fi
 # Bazzite only: Fedora ships Qt's qml tool only in a -devel package; the desktop app gets a QML runner of its own
 if [ "$IS_BAZZITE" = 1 ] && want desktopapp; then
   QR="$ROOT/prebuilt/bazzite-qml-runner/egpu-buddy-qml"
-  if [ -x "$QR" ] && ! ldd "$QR" 2>/dev/null | grep -q 'not found'; then sudo install -D -m755 "$QR" /usr/local/lib/egpu-buddy/egpu-buddy-qml
+  if [ -x "$QR" ] && ! ldd "$QR" 2>/dev/null | grep -q 'not found'; then sudo install -D -m755 "$QR" $BUDDY_PREFIX/lib/egpu-buddy/egpu-buddy-qml
   else echo "note: no QML runner for this Bazzite release; the desktop app opens in the browser instead (no tray icon)"; fi
 fi
 # Bazzite AMD / Intel session integration uses the stock gamescope, independent of the GBM build.
@@ -601,7 +600,7 @@ if [ -r "$NVTB/lib64/libegpu-nvt.so" ] && [ -r "$NVTB/lib32/libegpu-nvt.so" ]; t
   # Rewriting changed the code under every running program that had it loaded, and their child processes then crashed
   # in it at exit, several a second for hours (Legion Go 2, CachyOS, after the 0.7.246 update). Other setups: unchanged.
   nvt_cp(){ cp -f "$1" "$2/"; }
-  if [ "$IS_BAZZITE" = 0 ] && [ "$GPU_VENDOR" = nvidia ] && [ "$(/usr/local/sbin/egpu-detect --device 2>/dev/null)" != rog-ally ] && [ ! -e /var/lib/nvegpu/xg-mobile-seen ]; then
+  if [ "$IS_BAZZITE" = 0 ] && [ "$GPU_VENDOR" = nvidia ] && [ "$($BUDDY_PREFIX/sbin/egpu-detect --device 2>/dev/null)" != rog-ally ] && [ ! -e /var/lib/nvegpu/xg-mobile-seen ]; then
     nvt_cp(){ cp -f "$1" "$2/.libegpu-nvt.so.new" && mv -f "$2/.libegpu-nvt.so.new" "$2/libegpu-nvt.so"; }
   fi
   nvt_cp "$NVTB/lib64/libegpu-nvt.so" "$ND/lib64"; nvt_cp "$NVTB/lib32/libegpu-nvt.so" "$ND/lib32"
@@ -626,6 +625,9 @@ if want desktopapp; then
   say "== installing the EGPU Buddy desktop app"
   D="$USER_HOME/.local/share/egpu-buddy"; A="$USER_HOME/.local/share/applications"; umkdir "$D" "$USER_HOME/.local/bin" "$A" "$USER_HOME/.config/autostart"
   cp "$ROOT"/desktop-app/egpu-buddy "$ROOT"/desktop-app/egpu-buddy-server.py "$ROOT"/desktop-app/egpu-buddy-window.py "$ROOT"/desktop-app/egpu-buddy.qml "$ROOT"/desktop-app/index.html "$ROOT"/desktop-app/qrcode.js "$ROOT"/desktop-app/egpu-buddy.png "$ROOT"/desktop-app/xr-front.webp "$D/"
+  if [ "$BUDDY_PREFIX" != /usr/local ]; then
+    sed -i "s|/usr/local/|$BUDDY_PREFIX/|g" "$D"/{egpu-buddy,egpu-buddy-server.py,egpu-buddy.qml}
+  fi
   [ -d "$ROOT/decky-plugin/egpu-buddy/handhelds" ] && { rm -rf "$D/handhelds"; cp -a "$ROOT/decky-plugin/egpu-buddy/handhelds" "$D/handhelds"; }   # the new look's handheld pictures (the plugin's files)
   chmod +x "$D/egpu-buddy" "$D"/*.py; ln -sf "$D/egpu-buddy" "$USER_HOME/.local/bin/egpu-buddy"
   # menu: the app and "Safely Eject eGPU"; Plasma autostart: the tray icon; desktop folder (when there is one): these two
@@ -640,7 +642,7 @@ if want desktopapp; then
   # plugin, a manual install) left the running app on its old backend until a reboot: new desktop features missing
   # (0.7.254's TV controls, owner's Legion Go 2). Restart the backend and the tray app on the new files, as the app's
   # Update does (egpu-buddy-update does it itself while its run is in progress).
-  if [ "$IS_BAZZITE" = 0 ] && [ "$GPU_VENDOR" = nvidia ] && [ "$(/usr/local/sbin/egpu-detect --device 2>/dev/null)" != rog-ally ] && [ ! -e /var/lib/nvegpu/xg-mobile-seen ] &&
+  if [ "$IS_BAZZITE" = 0 ] && [ "$GPU_VENDOR" = nvidia ] && [ "$($BUDDY_PREFIX/sbin/egpu-detect --device 2>/dev/null)" != rog-ally ] && [ ! -e /var/lib/nvegpu/xg-mobile-seen ] &&
      pgrep -u "$USER_UID" -f 'egpu-buddy-server[.]py' >/dev/null 2>&1 && ! grep -qs '"state": *"running"' /run/nvegpu/update-status.json; then
     sudo systemd-run --quiet --collect --on-active=4 --unit="egpu-buddy-app-restart-$(date +%s)" /bin/sh -c "pkill -u $USER_UID -f 'egpu-buddy-server[.]py'; runuser -u $USER_NAME -- env XDG_RUNTIME_DIR=/run/user/$USER_UID DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$USER_UID/bus systemctl --user try-restart egpu-buddy-tray.service" >/dev/null 2>&1 || true
     say "   the running desktop app restarts on the new version"
@@ -673,6 +675,11 @@ if [ "$MODE" = install ] && [ -d /etc/atomic-update.conf.d ]; then
 /etc/sudoers.d/zz-steamos-egpu-buddy
 /etc/nv-egpu-buddy/**
 /etc/systemd/system/egpu-buddy-gamescope-repair.path
+/etc/systemd/system/egpu-buddy-gamescope-repair.timer
+/etc/systemd/system/egpu-dm-watch.path
+/etc/systemd/system/egpu-usrlocal-keep.path
+/etc/pacman.d/hooks/00-egpu-buddy-pre-upgrade.hook
+/etc/pacman.d/hooks/zz-egpu-buddy-post-upgrade.hook
 /etc/systemd/system/egpu-driver-prebuild.timer
 /etc/systemd/system/egpu-driver-prebuild.service
 /etc/pacman.d/gnupg/**
@@ -800,7 +807,7 @@ if [ "$(readlink -f "$ROOT")" != "$(readlink -f "$PERSIST")" ]; then
   cp -a "$ROOT"/{system,user,packaging,desktop-app,decky-plugin,docs,installer,install.sh,uninstall.sh,selfheal.sh,usrlocal-keep.sh,VERSION,README.md,TESTED.md,CREDITS.md,LICENSE} "$PERSIST"/ 2>/dev/null || true
   [ -d "$ROOT/prebuilt" ] && cp -a "$ROOT/prebuilt" "$PERSIST"/
 fi
-if command -v pacman >/dev/null 2>&1; then
+if [ "$BUDDY_PREFIX" = /usr/local ] && command -v pacman >/dev/null 2>&1; then
   umkdir "$PERSIST/pkgcache" "$PERSIST/modcache/$(uname -r)"
   # cache the exact installed versions for an offline restore: pacman cache -> our build dir -> Arch Linux Archive
   for pk in nvidia-utils lib32-nvidia-utils bolt dkms nvidia-open-egpu-dkms; do v=$(pacman -Q "$pk" 2>/dev/null | awk '{print $2}' || true); [ -n "$v" ] || continue   # not installed (stock SteamOS) must not abort the install
@@ -814,11 +821,11 @@ fi
 uown "$PERSIST"
 if [ "${CMDLINE_MISSING:-0}" = 1 ]; then
   yes=${EGPU_AUTO_YES:-}; if [ -z "$yes" ] && [ -t 0 ]; then read -rp "Write the missing kernel parameters into the bootloader configuration now? (backup kept) [y/N] " r; [ "${r,,}" = y ] && yes=1; fi
-  if [ "$yes" = 1 ]; then say "== writing the kernel parameters"; sudo env EGPU_KC_VENDOR="$GPU_VENDOR" /usr/local/sbin/egpu-kernel-cmdline --apply || echo "warning: could not write the kernel parameters; see docs/TECHNICAL.md 'Kernel command line'"; fi
+  if [ "$yes" = 1 ]; then say "== writing the kernel parameters"; sudo env EGPU_KC_VENDOR="$GPU_VENDOR" $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --apply || echo "warning: could not write the kernel parameters; see docs/TECHNICAL.md 'Kernel command line'"; fi
 fi
 if [ "$GPU_VENDOR" = amd ]; then   # a first install agreed to all of them; from here on a new one is asked about
-  [ -e /etc/nv-egpu-buddy/kernel-choice ] || sudo env EGPU_KC_VENDOR=amd /usr/local/sbin/egpu-kernel-cmdline --adopt || true
-  if /usr/local/sbin/egpu-kernel-cmdline --choices 2>/dev/null | grep -q ' ask$'; then echo "note: some startup settings were left as they are; the plugin asks about them (Setup & updates)"; fi
+  [ -e /etc/nv-egpu-buddy/kernel-choice ] || sudo env EGPU_KC_VENDOR=amd $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --adopt || true
+  if $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --choices 2>/dev/null | grep -q ' ask$'; then echo "note: some startup settings were left as they are; the plugin asks about them (Setup & updates)"; fi
 fi
 # SteamOS has no NVIDIA driver of its own: without the extension the eGPU cannot work at all, so this is not a "done"
 if [ "${DRIVER_FAILED:-0}" = 1 ]; then say "== NOT finished: the NVIDIA driver was not built. Keep the eGPU unplugged and run the install again (needs internet)."; exit 20; fi
@@ -830,7 +837,7 @@ sync
 # A reboot is asked for only when one is really needed: kernel parameters written but not yet active, or (Bazzite) a
 # patched driver that could not be added to the running system and switches on at the next boot. Everything else
 # (scripts, udev rules, services, the SteamOS driver extension, a DKMS module loaded at attach) works right away.
-if ! /usr/local/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1; then
+if ! $BUDDY_PREFIX/sbin/egpu-kernel-cmdline --check >/dev/null 2>&1; then
   say "== done. One reboot activates the kernel parameters (eGPU unplugged until then). Read TESTED.md before relying on any of this."
 elif [ "$IS_BAZZITE" = 1 ] && [ "$GPU_VENDOR" != amd ] && [ -z "${DRIVER_FAILED:-}" ] && want driver && ! sudo /usr/local/sbin/egpu-bazzite-driver --status >/dev/null 2>&1; then
   say "== done. The patched driver switches on with the next reboot. Read TESTED.md before relying on any of this."

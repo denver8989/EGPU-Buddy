@@ -150,7 +150,7 @@ const xgmIntroDone = callable<[], boolean>("xgm_intro_done");   // light-effect,
 const XGM_COLORS: [string, string][] = [["ff0000", "Red"], ["ff6000", "Orange"], ["ffd000", "Yellow"], ["00ff40", "Green"], ["00e0ff", "Cyan"], ["0040ff", "Blue"], ["a000ff", "Purple"], ["ffffff", "White"]];
 const resetClocks = callable<[], Result>("reset_clocks");
 type KernelChoice = { id: string; state: "yes" | "no" | "ask" | "blocked"; by?: string };
-type Setup = { kernel_choices?: KernelChoice[]; gamescope_carrying?: { from: string; to: string; started: number; try: string } | null; track?: string; machine?: string; gm_restart?: boolean; driver_building?: string; started?: number; expect?: string; driver_ready?: boolean; slow_build?: boolean; cmdline_pending?: boolean; installed_vendor?: string; egpu_on_bus?: string; untested?: string; accepted_untested?: boolean; installed_version: string; payload_version: string; needs_reboot: boolean; helpers_present: boolean; busy: boolean; step: string; rc: number | null; progress: number; can_build_driver: boolean; cmdline_missing: string; unsupported: string; log: string };
+type Setup = { setup_error?: string; kernel_choices?: KernelChoice[]; gamescope_carrying?: { from: string; to: string; started: number; try: string } | null; track?: string; machine?: string; gm_restart?: boolean; driver_building?: string; started?: number; expect?: string; driver_ready?: boolean; slow_build?: boolean; cmdline_pending?: boolean; installed_vendor?: string; egpu_on_bus?: string; untested?: string; accepted_untested?: boolean; installed_version: string; payload_version: string; needs_reboot: boolean; helpers_present: boolean; busy: boolean; step: string; rc: number | null; progress: number; can_build_driver: boolean; cmdline_missing: string; unsupported: string; log: string };
 const getSetup = callable<[], Setup>("get_setup_status");
 type Conflict = { id: string; name: string; url: string; why: string; evidence: string[]; removable?: boolean };
 const getConflicts = callable<[], Conflict[]>("get_conflicts");   // other eGPU tools that change the same things
@@ -971,7 +971,7 @@ function useBuddy(modern?: { need: Need[]; full: boolean }) {
               <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => run(rebootSystem)}>Reboot the system</ButtonItem></PanelSectionRow>
             </>
           )}
-          {su && !su.busy && su.rc !== null && su.rc !== 0 && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.rc === 21 ? (nvb ? "The NVIDIA card is in use, so the update is staged: it installs by itself at the next reboot." : "Nothing was changed: the eGPU driver is in use. Safe Detach, unplug the eGPU, then try again.") : su.rc === 20 ? "Everything is installed except the NVIDIA driver, which could not be built. Keep the eGPU unplugged, check the internet connection and press Repair. Details: Show setup & updates." : `Install failed (rc ${su.rc}). Log: /tmp/egpu-buddy-setup.log`}</div></PanelSectionRow>}
+          {su && !su.unsupported && !su.busy && su.rc !== null && su.rc !== 0 && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.setup_error || (su.rc === 21 ? (nvb ? "The NVIDIA card is in use, so the update is staged: it installs by itself at the next reboot." : "Nothing was changed: the eGPU driver is in use. Safe Detach, unplug the eGPU, then try again.") : su.rc === 20 ? "Everything is installed except the NVIDIA driver, which could not be built. Keep the eGPU unplugged, check the internet connection and press Repair. Details: Show setup & updates." : `Install failed (rc ${su.rc}). Log: /tmp/egpu-buddy-setup.log`)}</div></PanelSectionRow>}
   </>); };
   const reportRows = () => { return (<>
               <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={async () => { setReport(null); setShare(null); try { setReport(await makeReport()); } catch { setMsg("Could not make the report."); } }}>Save support report to Desktop</ButtonItem></PanelSectionRow>
@@ -1452,6 +1452,7 @@ function Classic() {
       {tab === "setup" && <PanelSection title="Look"><PanelSectionRow><LookSwitch /></PanelSectionRow></PanelSection>}
       {tab === "setup" && (
         <PanelSection title="System integration">
+          {su?.unsupported && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.unsupported}</div></PanelSectionRow>}
           <PanelSectionRow><div style={{ fontSize: "12px" }}>
             {su ? (su.installed_version ? (behind ? "Installed — press Install to finish updating" : "Installed") : "Not installed") : "…"}
           </div></PanelSectionRow>
@@ -1460,7 +1461,7 @@ function Classic() {
           {!!su?.kernel_choices?.length && <PanelSectionRow><ButtonItem layout="below" disabled={busy || !!su.busy} onClick={() => showModal(<KernelModal choices={su!.kernel_choices!} ok="Apply" />)}>Startup settings</ButtonItem></PanelSectionRow>}
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Reinstalls everything the first run installs. Safe to run again.</div></PanelSectionRow>
           {su?.busy && <PanelSectionRow><Progress pct={su.progress} title="Installing" step={su.step} started={su.started} expect={su.expect} /></PanelSectionRow>}
-          {su && !su.busy && su.rc !== null && <PanelSectionRow><div style={{ fontSize: "12px", color: su.rc === 0 ? "#4caf50" : "#ff6b6b" }}>{su.rc === 0 ? "Finished." : `Failed (rc ${su.rc}).`}</div></PanelSectionRow>}
+          {su && !su.unsupported && !su.busy && su.rc !== null && <PanelSectionRow><div style={{ fontSize: "12px", color: su.rc === 0 ? "#4caf50" : "#ff6b6b" }}>{su.rc === 0 ? "Finished." : su.setup_error || `Failed (rc ${su.rc}).`}</div></PanelSectionRow>}
 
           {nvb ? (<>
             <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>NV GPU Buddy (experimental): EGPU Buddy for a built-in NVIDIA card. eGPU features are not part of this mode, and it only takes the updates marked for it.</div></PanelSectionRow>
