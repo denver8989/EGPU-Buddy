@@ -181,7 +181,52 @@ def _net(edid):
         d = json.load(open(NET))
     except (OSError, ValueError):
         return None
-    return d.get("tvs", {}).get(edid.hex()) if d.get("enabled") else None
+    return _with_port(d.get("tvs", {}).get(edid.hex()), edid) if d.get("enabled") else None
+
+
+def _edid_port(edid):
+    """The TV input our cable is in, as the TV writes it into its EDID (HDMI block: physical address 4.0.0.0 = HDMI 4);
+    0 = it does not say. `edid` is the first block; the address is in the next one, read from the kernel's copy."""
+    for f in glob.glob("/sys/class/drm/card*-*/edid"):
+        try:
+            e = open(f, "rb").read()
+        except OSError:
+            continue
+        if e[:128] != edid[:128]:
+            continue
+        for o in range(128, len(e) - 127, 128):
+            b = e[o:o + 128]; i = 4
+            while b[0] == 2 and i < min(b[2], 127):
+                n = b[i] & 31
+                if b[i] >> 5 == 3 and n >= 5 and b[i + 1:i + 4] == b"\x03\x0c\x00":
+                    return b[i + 4] >> 4
+                i += n + 1
+    return 0
+
+
+def _with_port(tv, edid):
+    return tv and {**tv, "port": _edid_port(edid), "edid": edid.hex()}
+
+
+def _input(tv):
+    """Our input on the paired TV. The cable may have moved to another port since the pairing (HDMI 3 -> 4 on the owner's LG:
+    the TV then always read "on another input" and was left out of the desktop, 2027-01-01). The EDID's port counts only when
+    the TV confirms it, nothing on the saved input and something on that one: an HDMI switch can pass on a wrong address."""
+    new = f"HDMI_{tv.get('port')}"
+    if not tv.get("port") or new == tv["input"]:
+        return tv["input"]
+    r = webos(tv["ip"], "ssap://tv/getExternalInputList", key=tv["key"])[1] or {}
+    on = {x.get("id"): x.get("connected") for x in r.get("devices", [])}
+    if not on.get(new) or on.get(tv["input"]) is not False:
+        return tv["input"]
+    try:   # remembered, where this runs as root (the desktop watcher runs as the user and only asks again)
+        d = json.load(open(NET)); d["tvs"][tv["edid"]]["input"] = new
+        with open(NET + ".new", "w") as f:
+            json.dump(d, f)
+        os.chmod(NET + ".new", 0o644); os.replace(NET + ".new", NET)
+    except (OSError, ValueError, KeyError):
+        pass
+    return new
 
 
 def webos(ip, uri, payload=None, key=None, wait=5, perms=()):
@@ -248,7 +293,7 @@ def _net_read(tv):
     r = webos(tv["ip"], FOREGROUND, key=tv["key"])[1]
     if r is None:
         return "off"  # a webOS TV in standby drops off the network
-    return "in-use" if r.get("appId") == "com.webos.app." + tv["input"].lower().replace("_", "") else "other-input"
+    return "in-use" if r.get("appId") == "com.webos.app." + _input(tv).lower().replace("_", "") else "other-input"
 
 
 def _net_wake(tv, take_input):
@@ -269,7 +314,7 @@ def _net_wake(tv, take_input):
         else:
             return "no answer to wake-on-LAN"
     if take_input:
-        webos(tv["ip"], "ssap://tv/switchInput", {"inputId": tv["input"]}, key=tv["key"])
+        webos(tv["ip"], "ssap://tv/switchInput", {"inputId": _input(tv)}, key=tv["key"])
     elif _net_read(tv) == "other-input":
         return "on another input - left alone"
     return "woken (network)"
@@ -929,7 +974,7 @@ def _lg_tv():
         return None
     for _, edid in _connected():
         if edid.hex() in d.get("tvs", {}):
-            return d["tvs"][edid.hex()]
+            return _with_port(d["tvs"][edid.hex()], edid)
     return None
 
 

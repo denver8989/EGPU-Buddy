@@ -1,3 +1,8 @@
+0.7.338 — A paired LG TV is found again after its cable moves to another HDMI port.
+
+- Fixed: after pairing an LG TV, moving the eGPU's cable to another HDMI port on the TV could leave the TV black on the desktop, because EGPU Buddy thought it was showing something else. It now notices the new port by itself. (Paired LG TVs, every graphics card.)
+- Tested on an LG TV moved from HDMI 3 to HDMI 4: the new port is found and remembered.
+
 0.7.337 — TV picture fix, newer NVIDIA driver, and a resolution you pick stays.
 
 - New: a TV that was off when the eGPU connected could show a scrambled picture, because NVIDIA's driver kept a slow HDMI speed. EGPU Buddy now notices this in Game Mode and reconnects the eGPU once, when the TV is on and no game runs. The screen goes dark for about a minute. (NVIDIA, TV on the eGPU's own HDMI port.)
