@@ -122,12 +122,13 @@ SETTINGS = f"{USER_HOME}/.config/egpu-buddy/plugin.json"
 PLUGIN_LIVE = f"{USER_HOME}/homebrew/plugins/EGPU-Buddy"
 _update = {"available": "", "state": "", "checked": 0.0, "last_error": ""}
 _started = time.time()
-# ---- Decky UI watchdog: Steam beta clients break stable Decky's UI injection while its backend (this) keeps running.
-# The plugin UI calls pop_notice every 5 s as soon as Decky loads it, panel open or not. Game Mode up for 10 minutes and
-# not one call = Decky's UI is not loading. On a SteamOS non-stable channel (or with the setting on), install Decky's
-# pre-release through its official installer (egpu-decky-prerelease: backup + automatic rollback). At most once a day, and
-# only when a newer pre-release than the installed loader exists. Setting "decky_prerelease_repair": true/false overrides.
-_decky_ui = {"seen": 0.0, "gs_since": 0.0}
+# ---- Decky UI watchdog: a Steam update can break Decky's interface while its backend (this) keeps running.
+# The plugin UI calls pop_notice every 5 s as soon as Decky loads it, panel open or not. Three checks in a row (3 minutes)
+# in Game Mode without one call = Decky's interface is not loading: install the newer Decky release through its official
+# installer (egpu-decky-prerelease: backup + automatic rollback). Stable Steam: Decky's stable release (Steam's stable
+# update of December 2026 needs Decky 4.0.0). Steam or SteamOS on a beta channel, or the setting on: Decky's pre-release.
+# Never while a game runs; the same release at most once a day. Setting "decky_prerelease_repair": true/false overrides.
+_decky_ui = {"seen": 0.0, "gs_since": 0.0, "missed": 0, "tick": 0.0, "asked": 0.0}
 def _steamos_branch():
     rc, out, _ = _sh(["steamos-select-branch", "-c"], 5) if shutil.which("steamos-select-branch") else (1, "", "")
     return out.strip().split()[0].lower() if rc == 0 and out.strip() else ""
@@ -141,9 +142,12 @@ def _decky_wants_prerelease():
     return bool(want) if want is not None else (_steamos_branch() not in ("", "rel", "stable") or bool(_steam_beta()))
 def _decky_watchdog_tick():
     if not os.path.exists(DECKY_REPAIR): return
-    if not (_gamescope_running() and _proc_running("steam")): _decky_ui["gs_since"] = 0.0; return
-    now = time.time(); _decky_ui["gs_since"] = _decky_ui["gs_since"] or now
-    if now - _decky_ui["gs_since"] < 600 or now - _started < 600: return
+    now = time.time(); u = _decky_ui; last, u["tick"] = u["tick"], now
+    if not (_gamescope_running() and _proc_running("steam")): u.update(gs_since=0.0, missed=0); return
+    u["gs_since"] = u["gs_since"] or now
+    u["missed"] = 0 if u["seen"] > last else u["missed"] + 1   # counted, not timed: a sleep in between is one miss at most
+    if _game_running(): return
+    if u["missed"] < 3 and (now - u["gs_since"] < 600 or now - _started < 600): return
     d = _settings(); installed = _read(f"{USER_HOME}/homebrew/services/.loader.version")
     ours = d.get("decky_prerelease_by_us", "")
     if ours and installed != ours:   # changed since (Decky's own updater, or by hand): no longer ours to put back
@@ -156,22 +160,23 @@ def _decky_watchdog_tick():
         d["decky_stable_last"] = now; _save_settings(d)
         decky.logger.info(f"decky watchdog: Steam and SteamOS are on their stable channel; putting Decky's stable release back (was pre-release {ours})")
         _spawn_root_job("decky-stable", [DECKY_REPAIR, "--stable"]); return
-    if _decky_ui["seen"]: return                                   # the UI is loading: nothing to do
-    # "decky_pre_last" (was decky_repair_last): the attempts before 0.7.311 installed stable Decky by mistake, so their
-    # once-a-day mark must not hold back the first real one
-    if not want or now - d.get("decky_pre_last", 0) < 86400: return
+    if u["missed"] < 3 or now - u["asked"] < 3600: return          # the interface is loading, or GitHub was asked this hour
+    u["asked"] = now
     try:
         rels = json.loads(_get("https://api.github.com/repos/SteamDeckHomebrew/decky-loader/releases", 20).decode())
-        tag = next((r.get("tag_name", "") for r in rels if r.get("prerelease")), "")
+        tag = next((r.get("tag_name", "") for r in rels if bool(r.get("prerelease")) == want and not r.get("draft")), "")
     except Exception as ex:  # noqa: BLE001
+        u["asked"] = now - 3300   # no network yet: again in 5 minutes
         decky.logger.info(f"decky watchdog: release check failed: {ex}"); return
-    d["decky_pre_last"] = now
-    if tag and tag != installed: d["decky_prerelease_by_us"] = tag   # cleared above if it does not stay installed
+    kind = "pre-release" if want else "stable release"
+    if not tag or tag == installed or _vt(tag) < _vt(installed):
+        decky.logger.info(f"decky watchdog: interface not loading, but no newer {kind} than {installed or '?'}"); return
+    if d.get("decky_tried") == tag and now - d.get("decky_tried_at", 0) < 86400: return
+    d["decky_tried"], d["decky_tried_at"] = tag, now
+    if want: d["decky_prerelease_by_us"] = tag   # cleared above if it does not stay installed
     _save_settings(d)
-    if not tag or tag == installed:
-        decky.logger.info(f"decky watchdog: UI not loading, but no newer pre-release than {installed or '?'}"); return
-    decky.logger.info(f"decky watchdog: Decky UI has not loaded for 10 min; installing pre-release {tag} (was {installed or '?'})")
-    _spawn_root_job("decky-prerelease", [DECKY_REPAIR])
+    decky.logger.info(f"decky watchdog: Decky's interface has not loaded for 3 minutes; installing its {kind} {tag} (was {installed or '?'})")
+    _spawn_root_job("decky-prerelease" if want else "decky-stable", [DECKY_REPAIR] + ([] if want else ["--stable"]))
 def _settings():
     try: return json.load(open(SETTINGS))
     except Exception: return {}
@@ -2838,6 +2843,7 @@ class Plugin:
             "on_egpu": bool(bdf) and game_mode and output not in ("", "*", "eDP-1") and not hh,
             # USB-C screens on the handheld itself (XR glasses, portable monitors): offered only while an eGPU is attached
             "handheld_displays": [d for d in _handheld_screens() if not d["builtin"]] if bdf else [],
+            "panel": next((d["detail"] for d in _handheld_screens() if d["builtin"]), ""),   # the handheld's own screen: resolution, refresh, size
             "output": output,
             # ROG Ally / XG Mobile (CLAUDE.md gate): the plugin keeps its page and the focused control while a setting is applied
             "ally_xgm": _ally_xgm(),
@@ -3013,6 +3019,22 @@ class Plugin:
         if name not in ("usb4", "report", "silver"):
             return {"ok": False, "message": "Unknown option."}
         d = _settings(); d.setdefault("addons", {})[name] = bool(enabled); _save_settings(d)
+        return {"ok": True, "message": ""}
+
+    # The plugin's look: "new" (short side panel + full pages) or "classic" (one long side panel). A first install starts
+    # with the new one; an existing install keeps the classic look until the user answers the question the UI asks once.
+    async def get_ui_style(self):
+        d = _settings()
+        if d.get("ui_style") not in ("new", "classic") and not d and not _read(VERSION_FILE):
+            d["ui_style"] = "new"; _save_settings(d)
+        v = d.get("ui_style")
+        return {"style": v if v in ("new", "classic") else "classic",
+                "ask": v not in ("new", "classic") and bool(_read(VERSION_FILE)) and not _setup["busy"]}
+
+    async def set_ui_style(self, style: str):
+        if style not in ("new", "classic"):
+            return {"ok": False, "message": "Unknown look."}
+        d = _settings(); d["ui_style"] = style; _save_settings(d)
         return {"ok": True, "message": ""}
 
     async def get_mod_maniac(self):

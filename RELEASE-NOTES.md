@@ -1,3 +1,12 @@
+0.7.333 — New look for the Decky plugin, and Decky repairs itself on stable Steam too.
+
+- New: the basics stay in the side panel, everything else is on full pages with five tabs, usable with the controller. You are asked once after the update. "New look" at the bottom of the side panel switches back any time. (Every graphics card and system.)
+- New: screen cards with each screen's picture, model, resolution, refresh rate and settings button. The screens stay visible while the eGPU is unplugged.
+- Fixed: Decky missing after Steam's December update. EGPU Buddy installs the Decky version that works after about 3 minutes in Game Mode, never during a game. Before, it only did this on beta channels. (Every graphics card and system.)
+- Improved: Lab opens faster when there are Performance Lab recordings. (NVIDIA.)
+- Tested on a Legion Go 2 with CachyOS, the screen cards with a simulated eGPU. Not tested yet on SteamOS, Bazzite, or AMD and Intel eGPUs.
+- NV GPU Buddy: the new look, the Decky repair and the faster Lab.
+
 0.7.332 — The desktop app's support report does what the plugin's does.
 
 - New: "Support report" in the desktop app saves the report, then opens the GitHub issue (QR code or button), sends the report to your phone on the same Wi-Fi, or shows the file. (Every graphics card and system, NV GPU Buddy too.)

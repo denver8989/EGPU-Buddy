@@ -1,14 +1,16 @@
-import { ButtonItem, ConfirmModal, DialogButton, DropdownItem, Field, Focusable, ModalRoot, PanelSection, PanelSectionRow, SliderField, ToggleField, Router, showModal, staticClasses } from "@decky/ui";
-import { callable, definePlugin, openFilePicker, FileSelectionType, toaster, useQuickAccessVisible } from "@decky/api";
-import { useEffect, useState, useRef } from "react";
-import { FaCog, FaPlug } from "react-icons/fa";
+import { ButtonItem, ConfirmModal, DialogButton, DropdownItem, Field, Focusable, ModalRoot, PanelSection, PanelSectionRow, SliderField, ToggleField, Router, showModal, staticClasses,
+  DialogControlsSection, DialogControlsSectionHeader, Navigation, SidebarNavigation } from "@decky/ui";
+import { callable, definePlugin, openFilePicker, FileSelectionType, routerHook, toaster, useQuickAccessVisible } from "@decky/api";
+import { useEffect, useState, useRef, type ReactNode } from "react";
+import { FaCog, FaDesktop, FaGamepad, FaHandPointer, FaHome, FaPlug } from "react-icons/fa";
+import type { IconType } from "react-icons";
 import { BsGpuCard } from "react-icons/bs";
 import qrcode from "qrcode-generator";
 
 type Status = {
   track?: string;   // "nv-gpu-buddy": NV GPU Buddy mode (built-in NVIDIA card, experimental)
   present: boolean; bdf: string; driver_loaded: boolean; game_mode: boolean; game_running: boolean; ogui?: boolean;
-  attach_pending: boolean; on_egpu: boolean; ally_xgm?: boolean; dock?: string; xgm?: { intro_seen_plugin?: boolean; fan?: string; curve?: number[]; light?: boolean | null; effect?: string; color?: string; speed?: string; brightness?: number; offset?: number[]; power_target?: number | null; live?: { target?: number; cap?: number; draw?: number } }; egpu_handheld?: boolean; handheld_displays?: { name: string; model: string; detail: string; xr?: boolean; brand?: string }[]; output: string;
+  attach_pending: boolean; on_egpu: boolean; ally_xgm?: boolean; dock?: string; xgm?: { intro_seen_plugin?: boolean; fan?: string; curve?: number[]; light?: boolean | null; effect?: string; color?: string; speed?: string; brightness?: number; offset?: number[]; power_target?: number | null; live?: { target?: number; cap?: number; draw?: number } }; egpu_handheld?: boolean; panel?: string; handheld_displays?: { name: string; model: string; detail: string; xr?: boolean; brand?: string }[]; output: string;
   gm_status: { state?: string; message?: string }; desktop_status: { state?: string; message?: string };
   link: { speed: string; width: string }; displays: { name: string; enabled: boolean; model: string; detail: string; state: string }[]; audio_sink: string;
   telemetry: Record<string, string>; ts: number; resets?: { count: number; last: string };
@@ -674,59 +676,72 @@ const keepPage: { on: boolean; tab: "main" | "details" | "setup" | "nvidia" | "a
 // ROG Ally / XG Mobile: opening an NVIDIA settings dropdown remounts the menu there, which dropped the picked value before
 // Apply (SilverplayerX, 0.7.226: "nothing can be changed"). Kept here like the page, on that machine only.
 const keepNv: { v: Record<string, string | number> | null } = { v: null };
-function Content() {
-  const visible = useQuickAccessVisible();
+// Everything both looks share: the live state, the actions and the longer blocks. Classic (the one long side panel) passes
+// nothing and loads what its tab shows; the new look (panel + full pages) names what it shows in `need`, is always
+// "visible" on a full page, and never greys out the control the controller is on while a change is applied.
+// the new look builds one page at a time: each starts with the values read last, then reads them again
+const kept: Record<string, unknown> = {};
+function useKept<T>(key: string, on: boolean) {
+  const [v, set] = useState<T | null>(on ? (kept[key] as T) ?? null : null);
+  return [v, (x: T | null) => { if (on) kept[key] = x; set(x); }] as const;
+}
+type Need = "live" | "gfx" | "awake" | "details" | "gk" | "shaders" | "mm" | "vram" | "lab" | "drv" | "card";
+function useBuddy(modern?: { need: Need[]; full: boolean }) {
+  const qaVisible = useQuickAccessVisible(), visible = modern?.full || qaVisible;
+  const needs = modern?.need.join(" ") ?? "";
+  const wants = (n: Need) => visible && !!modern?.need.includes(n);
   const [tab, setTab_] = useState<"main" | "details" | "setup" | "nvidia" | "amd" | "tv" | "shaders" | "presets">(keepPage.on ? keepPage.tab : "main");
   const setTab = (t: "main" | "details" | "setup" | "nvidia" | "amd" | "tv" | "shaders" | "presets") => { ui(`page ${keepPage.tab} -> ${t}`); keepPage.tab = t; setTab_(t); };
   useEffect(() => { ui(`menu mounted on page ${keepPage.on ? keepPage.tab : "main"} (kept: ${keepPage.on})`); return () => ui(`menu unmounted (page ${keepPage.tab})`); }, []);
   useEffect(() => { ui(`panel ${visible ? "open" : "closed"} (page ${keepPage.tab})`); }, [visible]);
-  const [nv, setNv] = useState<NvSettings | null>(null);
+  const [nv, setNv] = useKept<NvSettings | null>("nv", !!modern);
   const [nvEdit, setNvEdit_] = useState<Record<string, string | number> | null>(keepPage.on ? keepNv.v : null);
   const setNvEdit = (v: Record<string, string | number> | null) => { if (keepPage.on) keepNv.v = v; setNvEdit_(v); };
-  const [live, setLive_] = useState<LiveSettings | null>(null);
-  const [amd, setAmdS] = useState<AmdSettings | null>(null);
+  const [live, setLive_] = useKept<LiveSettings | null>("live", !!modern);
+  const [amd, setAmdS] = useKept<AmdSettings | null>("amd", !!modern);
   const [amdEdit, setAmdEdit] = useState<Record<string, string | number> | null>(null);
-  const [ags, setAgs] = useState<GameNv | null>(null);
+  const [ags, setAgs] = useKept<GameNv | null>("ags", !!modern);
   const [pr, setPr] = useState<ProtonStatus | null>(null);
-  const [gs, setGs] = useState<GameNv | null>(null);
+  const [gs, setGs] = useKept<GameNv | null>("gs", !!modern);
   const [logOpen, setLogOpen] = useState<"" | "setup" | "trial">("");   // logs stay folded away unless asked for
-  const [su, setSu] = useState<Setup | null>(null);
-  const [up, setUp] = useState<Upd | null>(null);
-  const [tv, setTv] = useState<{ enabled: boolean; paired: string[] } | null>(null);
-  const [trm, setTrm] = useState<TvRemote | null>(null);
-  const [vram, setVram] = useState<VramPatch | null>(null);
+  const [su, setSu] = useKept<Setup | null>("su", !!modern);
+  const [up, setUp] = useKept<Upd | null>("up", !!modern);
+  const [tv, setTv] = useKept<{ enabled: boolean; paired: string[] } | null>("tv", !!modern);
+  const [trm, setTrm] = useKept<TvRemote | null>("trm", !!modern);
+  const [vram, setVram] = useKept<VramPatch | null>("vram", !!modern);
   const [cecAdv, setCecAdv] = useState(false);
-  const [lab, setLab] = useState<NvLab | null>(null);   // NVIDIA settings > Advanced Tinkering, loaded when opened
-  const [drv, setDrv] = useState<DrvLab | null>(null);   // Driver Lab: versions + last check, loaded when opened
+  const [lab, setLab] = useKept<NvLab | null>("lab", !!modern);   // NVIDIA settings > Advanced Tinkering, loaded when opened
+  const [drv, setDrv] = useKept<DrvLab | null>("drv", !!modern);   // Driver Lab: versions + last check, loaded when opened
   const [drvPick, setDrvPick] = useState("");
   const [perGame, setPerGame] = useState(false);   // the per-game picker is shown only when asked for
   const [labScope, setLabScope] = useState("");   // "" = all games, else a Steam appid (per-game experiments)
   const loadDrv = async () => { const v = await nvLabCmd(["driver", "versions"]), st = await nvLabCmd(["driver", "status"]); setDrv({ ...(v.data ?? {}), ...(st.data ?? {}) }); };
   const [vers, setVers] = useState<{ installed: string; versions: string[] } | null>(null);   // "Install another version"
   const [pickVer, setPickVer] = useState("");   // "CEC advanced" folded by default
-  const [tpad, setTpad] = useState<{ enabled: boolean; active: boolean; speed?: number; invert?: boolean; three?: boolean; keep_screen?: boolean } | null>(null);
-  const [ad, setAd] = useState<Addons | null>(null);
-  const [mm, setMm] = useState<ModManiac | null>(null);
-  useEffect(() => { if (visible && tab === "setup") getModManiac().then(setMm).catch(() => setMm(null)); }, [visible, tab]);
+  const [tpad, setTpad] = useKept<{ enabled: boolean; active: boolean; speed?: number; invert?: boolean; three?: boolean; keep_screen?: boolean } | null>("tpad", !!modern);
+  const [ad, setAd] = useKept<Addons | null>("ad", !!modern);
+  const [mm, setMm] = useKept<ModManiac | null>("mm", !!modern);
+  useEffect(() => { if (wants("mm") || (visible && tab === "setup")) getModManiac().then(setMm).catch(() => setMm(null)); }, [visible, tab, needs]);
   const [usb4, setUsb4] = useState<{ name?: string; per_lane?: number; lanes?: number; total?: number; slow?: boolean }>({});
   const [report, setReport] = useState<{ code: string; file: string; url: string } | null>(null);
   const [share, setShare] = useState<{ ok: boolean; url?: string; minutes?: number; message?: string } | null>(null);
-  const [gr, setGr] = useState<{ enabled: boolean } | null>(null);
-  const [sui, setSui] = useState<SteamUi | null>(null);
-  const [lpad, setLpad] = useState<{ available: boolean; enabled: boolean } | null>(null);
-  const [gk, setGk] = useState<GpuKeep | null>(null);
-  const [shaders, setShaders] = useState<{ games: ShaderRow[]; game_running: boolean } | null>(null);
-  useEffect(() => { if (visible && ["setup", "shaders", "presets"].includes(tab)) getGpuKeep().then(setGk).catch(() => setGk(null)); }, [visible, tab]);
-  useEffect(() => { if (visible && tab === "shaders") getShaders().then(setShaders).catch(() => setShaders(null)); }, [visible, tab]);
-  const [awake, setAwake] = useState<{ enabled: boolean; active: boolean; egpu: boolean; prev: number[] } | null>(null);
-  useEffect(() => { if (visible && tab === "setup") getKeepAwake().then(setAwake).catch(() => setAwake(null)); }, [visible, tab]);
-  useEffect(() => { if (visible && tab === "setup") getVramPatch().then(setVram).catch(() => setVram(null)); }, [visible, tab]);
-  const [tr, setTr] = useState<Trial | null>(null);
+  const [gr, setGr] = useKept<{ enabled: boolean } | null>("gr", !!modern);
+  const [sui, setSui] = useKept<SteamUi | null>("sui", !!modern);
+  const [lpad, setLpad] = useKept<{ available: boolean; enabled: boolean } | null>("lpad", !!modern);
+  const [gk, setGk] = useKept<GpuKeep | null>("gk", !!modern);
+  const [shaders, setShaders] = useKept<{ games: ShaderRow[]; game_running: boolean } | null>("shaders", !!modern);
+  useEffect(() => { if (wants("gk") || (visible && ["setup", "shaders", "presets"].includes(tab))) getGpuKeep().then(setGk).catch(() => setGk(null)); }, [visible, tab, needs]);
+  useEffect(() => { if (wants("shaders") || (visible && tab === "shaders")) getShaders().then(setShaders).catch(() => setShaders(null)); }, [visible, tab, needs]);
+  const [awake, setAwake] = useKept<{ enabled: boolean; active: boolean; egpu: boolean; prev: number[] } | null>("awake", !!modern);
+  useEffect(() => { if (wants("awake") || (visible && tab === "setup")) getKeepAwake().then(setAwake).catch(() => setAwake(null)); }, [visible, tab, needs]);
+  useEffect(() => { if (wants("vram") || (visible && tab === "setup")) getVramPatch().then(setVram).catch(() => setVram(null)); }, [visible, tab, needs]);
+  const [tr, setTr] = useKept<Trial | null>("tr", !!modern);
   const staleChecked = useRef(false);
-  const [s, setS] = useState<Status | null>(null);
-  const [scr, setScr] = useState<Screen[] | null>(null);
+  const [s, setS] = useKept<Status | null>("s", !!modern);
+  const [scr, setScr] = useKept<Screen[] | null>("scr", !!modern);
   const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busyNow, setBusy] = useState(false);
+  const busy = busyNow && !modern;
   const [pl, setPl] = useState<number | null>(null);
   const [off, setOff] = useState(0);
   const [clk, setClk] = useState<number | null>(null);
@@ -739,19 +754,23 @@ function Content() {
     // the hourly check only counts awake time: after a night of sleep the status is stale, so re-check on open (wall clock)
     if (!staleChecked.current && (!u.checked || Date.now() / 1000 - u.checked > 600)) { staleChecked.current = true; checkUpdate(false); }
   } catch (e) { setMsg(`status error: ${e}`); } };
+  // the install's brand, for what the new look loads: live picture settings and NVIDIA settings on NVIDIA installs only, as in
+  // the classic look; the AMD card and Adrenaline settings on AMD / Intel installs
+  const vend = !modern || !su?.installed_version ? "" : su.installed_vendor === "amd" ? "amd" : "nvidia";
+  useEffect(() => { if (wants("lab") && vend === "nvidia") getNvLab().then(setLab).catch(() => setLab(null)); if (wants("drv")) loadDrv().catch(() => setDrv(null)); }, [visible, needs, vend]);
   // NVIDIA settings: read when Setup or the page opens (they also scan the Steam library for games' own dxvk.conf)
-  useEffect(() => { if (visible && (tab === "setup" || tab === "nvidia")) getNvidia().then((n) => { setNv(n); if (tab === "setup") setNvEdit(null); }).catch(() => setNv(null)); }, [visible, tab]);
+  useEffect(() => { if ((wants("gfx") && vend === "nvidia") || (visible && (tab === "setup" || tab === "nvidia"))) getNvidia().then((n) => { setNv(n); if (tab === "setup") setNvEdit(null); }).catch(() => setNv(null)); }, [visible, tab, needs, vend]);
   // Adrenaline Settings (AMD / Intel install): read when Setup opens, and every 3 s on the page (the card's live readouts)
-  useEffect(() => { if (!visible || (tab !== "setup" && tab !== "amd")) return; const f = () => getAmd().then(setAmdS).catch(() => setAmdS(null)); f();
-    if (tab !== "amd") return; const g = () => getAmdGame().then(setAgs).catch(() => setAgs(null)); g();
-    const t = setInterval(() => { f(); g(); }, 3000); return () => clearInterval(t); }, [visible, tab]);
-  useEffect(() => { if (visible && tab === "amd") getProton().then(setPr).catch(() => setPr(null)); }, [visible, tab]);
-  useEffect(() => { if (visible && tab === "nvidia" && s?.game_mode) getLive().then(setLive_).catch(() => setLive_(null)); }, [visible, tab, s?.game_mode]);
-  useEffect(() => { if (visible && tab === "nvidia") getProton().then(setPr).catch(() => setPr(null)); }, [visible, tab]);
+  useEffect(() => { const page = (wants("gfx") || wants("card")) && vend === "amd"; if (!visible || (tab !== "setup" && tab !== "amd" && !page)) return; const f = () => getAmd().then(setAmdS).catch(() => setAmdS(null)); f();
+    if (tab !== "amd" && !page) return; const g = () => getAmdGame().then(setAgs).catch(() => setAgs(null)); g();
+    const t = setInterval(() => { f(); g(); }, 3000); return () => clearInterval(t); }, [visible, tab, needs, vend]);
+  useEffect(() => { if (wants("gfx") || (visible && tab === "amd")) getProton().then(setPr).catch(() => setPr(null)); }, [visible, tab, needs]);
+  useEffect(() => { if (((wants("live") && vend === "nvidia") || (visible && tab === "nvidia")) && s?.game_mode) getLive().then(setLive_).catch(() => setLive_(null)); }, [visible, tab, needs, vend, s?.game_mode]);
+  useEffect(() => { if (visible && tab === "nvidia") getProton().then(setPr).catch(() => setPr(null)); }, [visible, tab, needs]);
   // the live status follows the game while the page is open (every 3 s; read-only)
-  useEffect(() => { if (!visible || tab !== "nvidia") return; const f = () => getNvGame().then(setGs).catch(() => setGs(null)); f(); const t = setInterval(f, 3000); return () => clearInterval(t); }, [visible, tab]);
+  useEffect(() => { if (!(wants("gfx") && vend === "nvidia") && (!visible || tab !== "nvidia")) return; const f = () => getNvGame().then(setGs).catch(() => setGs(null)); f(); const t = setInterval(f, 3000); return () => clearInterval(t); }, [visible, tab, needs, vend]);
   // DDC/CI reads are slow-ish and some screens dislike polling: read once when details open
-  useEffect(() => { if (visible && tab === "details") getScreens().then(setScr).catch(() => setScr(null)); }, [visible, tab]);
+  useEffect(() => { if (wants("details") || (visible && tab === "details")) getScreens().then(setScr).catch(() => setScr(null)); }, [visible, tab, needs]);
   useEffect(() => { if (!visible) return; refresh(); const t = setInterval(refresh, su?.busy ? 1000 : 3000); return () => clearInterval(t); }, [visible, su?.busy]);
 
   // Bazzite: with OpenGamepadUI running, Steam's running-app entry can be OpenGamepadUI itself; there the backend's check decides
@@ -759,12 +778,12 @@ function Content() {
   // ROG Ally / XG Mobile (s.ally_xgm, the CLAUDE.md gate): a setting's control stays enabled while it is applied. Disabling the
   // control the controller is on moves Steam's focus to the top of the panel, so after every change the user had to scroll
   // back (SilverplayerX, 0.7.221). A second press while one runs is ignored instead. Everywhere else: as before.
-  const keepFocus = !!s?.ally_xgm;
+  const keepFocus = !!s?.ally_xgm || !!modern;
   const lock = busy && !keepFocus;
   const running = useRef(false);
   const run = async (fn: () => Promise<Result>) => { if (keepFocus && running.current) { ui("change ignored: one is still running"); return; } running.current = true;
     const t0 = Date.now(); ui(`change started (page ${keepPage.tab})`);
-    setBusy(true); try { const r = await fn(); setMsg(r.message); ui(`change done in ${Date.now() - t0} ms: ${r.ok ? "ok" : "failed"} ${String(r.message ?? "").slice(0, 120)}`); } catch (e) { setMsg(`${e}`); ui(`change error: ${e}`); } finally { running.current = false; setBusy(false); refresh(); } };
+    setBusy(true); try { const r = await fn(); setMsg(r.message); if (modern && !r.ok && r.message) toaster.toast({ title: appName(), body: r.message }); ui(`change done in ${Date.now() - t0} ms: ${r.ok ? "ok" : "failed"} ${String(r.message ?? "").slice(0, 120)}`); } catch (e) { setMsg(`${e}`); ui(`change error: ${e}`); } finally { running.current = false; setBusy(false); refresh(); } };
   // the small settings button in a screen's corner: resolution, refresh rate, preferred screen
   const gear = (conn: string, label: string, pos: Record<string, string> = {}) => (
     <DialogButton style={{ ...pos, width: "32px", minWidth: "32px", height: "32px", padding: 0, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center" }}
@@ -888,10 +907,396 @@ function Content() {
       strOKButtonText="NVIDIA" strMiddleButtonText="AMD / Intel (beta)" strCancelButtonText="Cancel"
       onOK={() => installFor("nvidia")} onMiddleButton={() => installFor("amd")} />);
   };
+  const noticeRows = (offer = true) => { return (<>
+          {su?.unsupported && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.unsupported}</div></PanelSectionRow>}
+          {su?.gamescope_carrying && (
+            <PanelSectionRow><div style={{ fontSize: "12px", padding: "6px", borderRadius: "4px", background: "rgba(255, 196, 0, 0.12)" }}>
+              <b>SteamOS changed its Game Mode (update or channel switch).</b> EGPU Buddy is carrying its Game Mode fixes over to gamescope {su.gamescope_carrying.to}{su.gamescope_carrying.started ? ` (started ${Math.max(0, Math.round((Date.now() / 1000 - su.gamescope_carrying.started) / 60))} min ago, about 10-15 min` : " (about 10-15 min"}{su.gamescope_carrying.try && su.gamescope_carrying.try !== "1" ? `, try ${su.gamescope_carrying.try} of 3` : ""}). Game Mode keeps working meanwhile. Please wait for it: keep the device on and plugged in, and do not update SteamOS or switch its channel again until it says it is done.
+            </div></PanelSectionRow>
+          )}
+          {su?.driver_building && !su.busy && (
+            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{su.driver_building.includes("prebuild") ? "A SteamOS update is ready: EGPU Buddy is preparing the eGPU driver for it. Restart once it says it is done." : "SteamOS changed the kernel: EGPU Buddy is building the eGPU driver for it in the background (a few minutes). The eGPU works again by itself when it is done; nothing to install."}</div></PanelSectionRow>
+          )}
+          {needsInstall && su && !su.busy && su.rc !== 0 && (
+            <>
+              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{su.installed_version && !su.helpers_present ? "System files are missing (OS update)." : behind ? `Plugin ${su.payload_version} is in; its system files finish installing by themselves (after any running game is closed), or press Update system integration.` : driverMissing ? "The NVIDIA driver is not installed. Keep the eGPU unplugged." : su.installed_version ? "Setup is incomplete." : "Not installed yet. Install asks which GPU type you use: NVIDIA, or AMD / Intel (beta)."}</div></PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={() => installClick()}>{behind && su.helpers_present ? "Update system integration" : su.installed_version ? "Repair system integration" : "Install system integration"}</ButtonItem></PanelSectionRow>
+            </>
+          )}
+          {offer && updateReady && !su?.busy && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Version {up!.available} is available.</div></PanelSectionRow>}
+          {offer && updateReady && !su?.busy && <ReleaseNotes label={`What's new in ${up!.available}`} />}
+          {offer && updateReady && !su?.busy && <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => up?.needs_detach ? confirmInstall(`Update to ${up!.available}`, () => updateInPlace(up!.available), () => updateDetached(up!.available)) : withKernelAsk(() => run(() => updateInPlace(up!.available)))}>Update to {up!.available}</ButtonItem></PanelSectionRow>}
+          {up?.state && <PanelSectionRow><div style={{ fontSize: "12px", color: up.state.includes("failed") ? "#ff6b6b" : undefined, opacity: up.state.includes("failed") ? 1 : 0.8 }}>{up.state}</div></PanelSectionRow>}
+          {su?.busy && <PanelSectionRow><Progress pct={su.progress} title={(su.step.startsWith("update") || up?.state.startsWith("installing")) ? "Updating" : "Installing"} step={su.step} started={su.started} expect={su.expect} /></PanelSectionRow>}
+          {su && !su.busy && su.rc === 0 && (
+            <>
+              {su.needs_reboot ? (
+                <>
+                  <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>
+                    {su.egpu_on_bus
+                      ? "Installed. One reboot activates the kernel parameters \u2014 the eGPU can stay plugged in."
+                      : "Installed. One reboot activates the kernel parameters. DO NOT CONNECT THE eGPU UNTIL AFTER THAT REBOOT \u2014 the protections that stop a cable event resetting the machine are kernel parameters, and they are not active yet."}
+                  </div></PanelSectionRow>
+                  <PanelSectionRow><ButtonItem layout="below" onClick={() => run(rebootSystem)}>Reboot the system</ButtonItem></PanelSectionRow>
+                </>
+              ) : (
+                <>
+                  {su.gm_restart ? (<>
+                    <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Installed. A few changed files are only read when Game Mode starts: they apply at the next start, or restart it now.</div></PanelSectionRow>
+                    <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => run(restartGamemode)}>Restart Game Mode now</ButtonItem></PanelSectionRow>
+                  </>) : <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Installed. Nothing else to do.</div></PanelSectionRow>}
+                </>
+              )}
+            </>
+          )}
+          {su && !su.busy && su.cmdline_pending && su.rc !== 0 && (
+            <>
+              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Reboot to activate the kernel parameters (eGPU unplugged).</div></PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => run(rebootSystem)}>Reboot the system</ButtonItem></PanelSectionRow>
+            </>
+          )}
+          {su && !su.unsupported && !su.busy && su.rc !== null && su.rc !== 0 && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.setup_error || (su.rc === 21 ? (nvb ? "The NVIDIA card is in use, so the update is staged: it installs by itself at the next reboot." : "Nothing was changed: the eGPU driver is in use. Safe Detach, unplug the eGPU, then try again.") : su.rc === 20 ? "Everything is installed except the NVIDIA driver, which could not be built. Keep the eGPU unplugged, check the internet connection and press Repair. Details: Show setup & updates." : `Install failed (rc ${su.rc}). Log: /tmp/egpu-buddy-setup.log`)}</div></PanelSectionRow>}
+  </>); };
+  const reportRows = () => { return (<>
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={async () => { setReport(null); setShare(null); try { setReport(await makeReport()); } catch { setMsg("Could not make the report."); } }}>Save support report to Desktop</ButtonItem></PanelSectionRow>
+              {report && (<>
+                <PanelSectionRow><div style={{ fontSize: "12px" }}>Scan with your phone to open a new GitHub issue with the report summary filled in. The full report is saved as <b>{report.file}</b>: attach it to the issue.</div></PanelSectionRow>
+                <PanelSectionRow><div style={{ width: "240px", margin: "0 auto", background: "#fff", borderRadius: "4px" }} dangerouslySetInnerHTML={{ __html: qrSvg(report.url) }} /></PanelSectionRow>
+                <Row k="Code" v={report.code} />
+                {/* Send to phone: the full report straight to a phone on the same Wi-Fi, for users who cannot reach the desktop */}
+                <PanelSectionRow><ButtonItem layout="below" onClick={async () => { try { setShare(await shareReport(report.code)); } catch { setShare({ ok: false, message: "Could not share the report." }); } }}>Send full report to phone</ButtonItem></PanelSectionRow>
+                {share && !share.ok && <PanelSectionRow><div style={{ fontSize: "12px" }}>{share.message}</div></PanelSectionRow>}
+                {share?.ok && share.url && (<>
+                  <PanelSectionRow><div style={{ fontSize: "12px" }}>Phone on the same Wi-Fi: scan to download the full report, then attach it to the issue or send it on Discord. The link works for {share.minutes} minutes, for this file only.</div></PanelSectionRow>
+                  <PanelSectionRow><div style={{ width: "240px", margin: "0 auto", background: "#fff", borderRadius: "4px" }} dangerouslySetInnerHTML={{ __html: qrSvg(share.url) }} /></PanelSectionRow>
+                </>)}
+              </>)}
+              <PanelSectionRow><div style={{ fontSize: "11px", opacity: 0.75 }}>{nvb ? "One file with everything NV GPU Buddy logs (versions, GPU, screens, Game Mode, NVIDIA settings and the system log), saved in the Desktop folder. Also in Desktop Mode: \"Support report\" in the NV GPU Buddy app." : "One file with everything EGPU Buddy logs (versions, GPU and link, screens, Game Mode, attach, Safe Detach, driver trial and the system log), saved in the Desktop folder. Also in Desktop Mode: \"Support report\" in the EGPU Buddy app."} No serial numbers, Wi-Fi names, IP addresses or user names.</div></PanelSectionRow>
+  </>); };
+  const xgRows = () => { if (!s) return null; return (<>
+              {intro && (<PanelSectionRow><img src={intro.src} onClick={endIntro}
+                style={{ width: "100%", display: "block", borderRadius: "4px", transition: "opacity 0.6s", opacity: intro.fading ? 0 : 1 }} /></PanelSectionRow>)}
+              {!plOk && (<>
+              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>NVIDIA does not let the driver set this GPU's power limit (its cap is {xgTop} W). A power target below it makes EGPU Buddy hold the GPU there by limiting its clock{xgLive.target && xgLive.cap ? ` (now ${xgLive.cap} MHz)` : ""}.</div></PanelSectionRow>
+              <PanelSectionRow>
+                <SliderField label={ptNow >= xgTop ? "Power target: none" : "Power target (W)"} value={ptNow} min={40} max={xgTop} step={5} showValue onChange={setPt} />
+              </PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && pt === null)} onClick={() => { if (keepFocus && pt === null) return; const w = ptNow >= xgTop ? 0 : ptNow; setPt(null); run(() => xgmPower(w)); }}>Apply power target</ButtonItem></PanelSectionRow>
+              </>)}
+              <PanelSectionRow>
+                <DropdownItem label="Fan mode" selectedOption={s.xgm?.fan ?? "auto"} disabled={lock}
+                  rgOptions={[["auto", "Auto (the XG Mobile's own)"], ["quiet", "Quiet"], ["balanced", "Balanced"], ["performance", "Performance"], ["max", "Max"],
+                    ...(s.xgm?.curve ? [["custom", "Custom (made in the desktop app)"]] : [])].map(([data, label]) => ({ data, label }))}
+                  onChange={(o) => run(() => xgmFan(String(o.data)))} />
+              </PanelSectionRow>
+              <PanelSectionRow><ToggleField label="Lights" checked={lightOn} disabled={lock} onChange={(v) => run(() => xgmLight(v))} /></PanelSectionRow>
+              {lightOn && (<>
+              <PanelSectionRow>
+                <DropdownItem label="Light effect" selectedOption={s.xgm?.effect ?? "static"} disabled={lock}
+                  rgOptions={[["static", "Static"], ["breathe", "Breathe"], ["cycle", "Color cycle"], ["rainbow", "Rainbow"], ["strobe", "Strobe"]].map(([data, label]) => ({ data, label }))}
+                  onChange={(o) => lightFx(String(o.data))} />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <DropdownItem label="Light color" selectedOption={s.xgm?.color ?? "ff0000"} disabled={lock}
+                  rgOptions={XGM_COLORS.map(([data, label]) => ({ data, label }))} onChange={(o) => lightFx("", String(o.data))} />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <DropdownItem label="Light speed" selectedOption={s.xgm?.speed ?? "normal"} disabled={lock}
+                  rgOptions={[["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]].map(([data, label]) => ({ data, label }))} onChange={(o) => lightFx("", "", String(o.data))} />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <SliderField label="Light brightness" value={s.xgm?.brightness ?? 3} min={0} max={3} step={1} notchCount={4} notchTicksVisible showValue disabled={lock}
+                  onChange={(v) => run(() => xgmSet("brightness", String(v)))} />
+              </PanelSectionRow>
+              </>)}
+              <PanelSectionRow>
+                <SliderField label="Core clock offset (MHz)" value={xoffNow[0]} min={-300} max={300} step={15} showValue onChange={(v) => setXoff([v, xoffNow[1]])} />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <SliderField label="Memory clock offset (MHz)" value={xoffNow[1]} min={-1000} max={1500} step={50} showValue onChange={(v) => setXoff([xoffNow[0], v])} />
+              </PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && xoff === null)} onClick={() => { if (keepFocus && xoff === null) return; const [c, m] = xoffNow; setXoff(null); run(() => xgmSet("offset", `${c}:${m}`)); }}>Apply clock offsets</ButtonItem></PanelSectionRow>
+              {!controlsOk && msg && <PanelSectionRow><div style={{ fontSize: "12px" }}>{msg}</div></PanelSectionRow>}
+  </>); };
+  const powerRows = () => (<>
+          {!s?.present ? null : controlsOk ? (
+            <PanelSection title="Power controls">
+              {plOk ? (<>
+              <PanelSectionRow>
+                <SliderField label="Power limit (W)" value={plNow} min={plMin} max={plMax} step={5} showValue onChange={setPl} />
+              </PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && pl === null)} onClick={() => (keepFocus && pl === null) ? undefined : run(() => setPowerLimit(plNow))}>Apply power limit</ButtonItem></PanelSectionRow>
+              </>) : (
+              <>
+              {!xg && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>This GPU does not take a power limit from the driver (a laptop-class GPU, as in an ASUS XG Mobile): the dock sets its power{xgCap !== null ? ` (cap now ${xgCap} W${Number.isFinite(plMax) ? `, at most ${Math.round(plMax)} W` : ""})` : ""}. Limit its clock instead to lower power and heat.</div></PanelSectionRow>}
+              {!xg && clkMax > 0 && (<>
+              <PanelSectionRow>
+                <SliderField label="Max GPU clock (MHz)" value={clkNow} min={clkMin} max={clkMax} step={15} showValue onChange={setClk} />
+              </PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && clk === null)} onClick={() => (keepFocus && clk === null) ? undefined : run(() => setClockLimit(clkNow))}>Apply clock limit</ButtonItem></PanelSectionRow>
+              </>)}
+              </>
+              )}
+              {!xg && (<>
+              <PanelSectionRow>
+                <SliderField label="Core clock offset (MHz)" value={off} min={-300} max={300} step={15} showValue onChange={setOff} />
+              </PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(() => setCoreOffset(off))}>Apply offset</ButtonItem></PanelSectionRow>
+              </>)}
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => { setOff(0); setPl(null); setClk(null); setPt(null); setXoff(null); run(resetClocks); }}>Reset clocks</ButtonItem></PanelSectionRow>
+              {msg && <PanelSectionRow><div style={{ fontSize: "12px" }}>{msg}</div></PanelSectionRow>}
+            </PanelSection>
+          ) : (
+            <PanelSection title="Power controls"><PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{nvb ? "Available when the NVIDIA driver is loaded." : "Available when Game Mode runs on the eGPU. On the handheld GPU, Game Mode's own performance menu applies."}</div></PanelSectionRow></PanelSection>
+          )}
+  </>);
+  const shaderRows = () => { return (<>
+          <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Per game: shared (both GPUs use it), handheld (AMD) and eGPU (NVIDIA). Deleting is safe: Steam builds them again, which takes time at the next start.{shaders?.game_running ? " Exit the game to delete." : ""}</div></PanelSectionRow>
+          {!shaders && <PanelSectionRow><div className={staticClasses.Text}>Reading…</div></PanelSectionRow>}
+          {shaders && !shaders.games.length && <PanelSectionRow><div className={staticClasses.Text}>No shader caches.</div></PanelSectionRow>}
+          {shaders?.games.map((g) => <PanelSectionRow key={g.appid}>
+            <DropdownItem layout="below" label={`${g.name} · ${mb(g.shared + g.amd + g.nvidia)}`} disabled={busy || shaders.game_running}
+              description={`Shared ${mb(g.shared)} · handheld ${mb(g.amd)} · eGPU ${mb(g.nvidia)}`} selectedOption="keep"
+              rgOptions={[{ data: "keep", label: "Keep" }, { data: "amd", label: "Delete handheld (AMD)" }, { data: "nvidia", label: "Delete eGPU (NVIDIA)" },
+                { data: "shared", label: "Delete shared" }, { data: "all", label: "Delete all for this game" }]}
+              onChange={(o) => { if (o.data === "keep") return; showModal(<ConfirmModal strTitle={`Delete shaders: ${g.name}`} strDescription={`${o.label}. Steam builds them again at the next start.`}
+                onOK={() => run(async () => { const r = await deleteShaders(g.appid, o.data); setShaders(await getShaders()); return r; })} />); }} />
+          </PanelSectionRow>)}
+  </>); };
+  const presetRows = () => { if (!gk?.available) return null; return (<>
+          <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Pick a game's settings file (graphics or video settings, often in its Proton prefix under compatdata). Never pick save files. At each switch the file is saved for the GPU you leave and the copy for the GPU you use is put back; the first time there is no copy, so the file stays as it is.</div></PanelSectionRow>
+          {gk.presets.map((x) => <PanelSectionRow key={x.appid + x.path}><ButtonItem layout="below" disabled={busy} description={x.path}
+            onClick={() => run(async () => { const r = await removePreset(x.appid, x.path); setGk(await getGpuKeep()); return r; })}>{x.name}: remove</ButtonItem></PanelSectionRow>)}
+          <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={async () => { try { const f = await openFilePicker(FileSelectionType.FILE, gk.start, true, true);
+            run(async () => { const r = await addPreset(f.realpath || f.path); setGk(await getGpuKeep()); return r; }); } catch { /* picker closed */ } }}>Add a settings file</ButtonItem></PanelSectionRow>
+  </>); };
+  const labRows = () => { if (!lab) return null; return (<>
+            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Experiments, off by default, separate from the settings above (those always win). Games only; no driver, Proton or game file is changed. Turning this off removes every experiment.</div></PanelSectionRow>
+            {lab.report.map((l, i) => <PanelSectionRow key={"r" + i}><div style={{ fontSize: "12px" }}>• {l}</div></PanelSectionRow>)}
+            <PanelSectionRow><ToggleField label="Advanced Tinkering" checked={lab.master} disabled={lock} onChange={(v) => run(async () => { const r = await setNvLab("master", v); setLab(await getNvLab()); return r; })} /></PanelSectionRow>
+            {lab.master && <PanelSectionRow><ToggleField label="Per game (optional)" description="Off: the switches below apply to every game. On: pick a game and give it switches of its own, on top of the all-games ones."
+              checked={labScope !== "" || perGame} onChange={(v) => { setPerGame(v); if (!v) setLabScope(""); }} /></PanelSectionRow>}
+            {lab.master && (perGame || labScope !== "") && <PanelSectionRow><DropdownItem label="Apply to" disabled={lock} selectedOption={labScope}
+              rgOptions={[{ data: "", label: "All games" }, ...(lab.games ?? []).map(([id, name]) => ({ data: id, label: name + (lab.per_game?.[id]?.length ? " •" : "") }))]}
+              onChange={(o) => setLabScope(String(o.data))} /></PanelSectionRow>}
+            {lab.master && lab.labs.map((x) => { const on = labScope ? !!lab.per_game?.[labScope]?.includes(x.key) : x.on;
+              return <PanelSectionRow key={x.key}><ToggleField label={x.label + " · needs testing"} checked={on} disabled={lock || (!!x.why_not && !on)}
+              description={(x.why_not ? `Not on this setup: ${x.why_not}. ` : "") + x.desc + (labScope ? " This game only, added to the all-games ones." : "") + " Applies at the next game launch."}
+              onChange={(v) => run(async () => { const r = labScope ? await nvLabCmd(["game", labScope, x.key, v ? "on" : "off"]) : await setNvLab(x.key, v); setLab(await getNvLab()); return { ok: r.ok, message: r.message ?? "" }; })} /></PanelSectionRow>; })}
+  </>); };
+  const labScreenRows = () => { if (!lab) return null; return (<>
+              <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600 }}>Screens (read only)</div></PanelSectionRow>
+              {(lab.displays ?? []).map((d, i) => <PanelSectionRow key={"d" + i}><div style={{ fontSize: "12px" }}>{d}</div></PanelSectionRow>)}
+  </>); };
+  const undervoltRows = () => { return (<>
+                <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600 }}>Undervolt (experimental)</div></PanelSectionRow>
+                <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>A positive core offset with a lower top clock: the GPU reaches the same clock at a lower voltage, so less power and heat for the same FPS. Start small (+60 MHz, top clock about 150 MHz under its maximum), record a game in Performance Lab before and after, and raise step by step; a game that crashes or shows artefacts means one step back. Not kept: a restart, Safe Detach or "Reset clocks" (Power controls) clears it.</div></PanelSectionRow>
+                <PanelSectionRow><SliderField label="Core clock offset (MHz)" value={off} min={0} max={300} step={15} showValue onChange={setOff} /></PanelSectionRow>
+                {clkMax > 0 && <PanelSectionRow><SliderField label="Top GPU clock (MHz)" value={clkNow} min={Math.max(clkMin, clkMax - 900)} max={clkMax} step={15} showValue onChange={setClk} /></PanelSectionRow>}
+                <PanelSectionRow><ButtonItem layout="below" disabled={lock || clkMax <= 0} onClick={() => run(async () => {
+                  const a = await setCoreOffset(off); if (!a.ok) return a;
+                  const b = await setClockLimit(clkNow); return { ok: b.ok, message: b.ok ? `Undervolt: core +${off} MHz, top clock ${clkNow} MHz (until restart or Reset clocks)` : b.message };
+                })}>Apply undervolt</ButtonItem></PanelSectionRow>
+                <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => { setOff(0); setClk(null); run(resetClocks); }}>Undo (reset clocks)</ButtonItem></PanelSectionRow>
+                {clkMax <= 0 && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.7 }}>Needs the eGPU attached (its top clock is read from the driver).</div></PanelSectionRow>}
+  </>); };
+  const perfRows = () => { if (!lab) return null; return (<>
+              <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600 }}>Performance Lab</div></PanelSectionRow>
+              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Records the next game you start for 60 s with MangoHud's log (no overlay): average FPS, 1% low, frame time, GPU load, clock, power, temperature. Change one thing, record again, compare.</div></PanelSectionRow>
+              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await nvLabCmd(["perf", lab.perf?.armed ? "cancel" : "arm"]); setLab(await getNvLab()); return { ok: r.ok, message: r.message ?? "" }; })}>
+                {lab.perf?.armed ? "Cancel the recording" : "Record the next game (60 s, from 90 s after it starts)"}</ButtonItem></PanelSectionRow>
+              {(lab.perf?.runs ?? []).map((x, i) => <PanelSectionRow key={"p" + i}><div style={{ fontSize: "12px" }}><b>{x.game}</b> · {x.when}<br />
+                {x.fps} FPS avg · 1% low {x.low1} · 99% frame time {x.p99_ms} ms{x.gpu_load != null ? ` · GPU ${x.gpu_load}% ${x.clock ?? "?"} MHz ${x.power ?? "?"} W ${x.temp ?? "?"} °C` : ""}
+                {(x.findings ?? []).map((f, j) => <div key={j} style={{ marginTop: "4px" }}><span style={{ color: f.level === "problem" ? "#ff8a65" : f.level === "limit" ? "#f0b429" : "#81c784" }}>{f.level === "problem" ? "⚠" : f.level === "limit" ? "◆" : "✓"} {f.text}</span>{f.hint ? <div style={{ opacity: 0.7 }}>{f.hint}</div> : null}</div>)}
+                {x.measured === false && <div style={{ opacity: 0.6 }}>(recorded before the GPU sampler: frame times only)</div>}</div></PanelSectionRow>)}
+              {!!lab.perf?.runs?.length && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await nvLabCmd(["perf", "clear"]); setLab(await getNvLab()); return { ok: r.ok, message: r.message ?? "" }; })}>Delete the recordings</ButtonItem></PanelSectionRow>}
+  </>); };
+  const driverLabRows = () => { if (!drv) return null; return (<>
+                <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Carries EGPU Buddy's driver patches (made for {drv.baseline || "?"}) over to a newer NVIDIA release with no AI and no person: each patch applies exactly, or is merged, or is placed by a pre-written rule for what it means; anything else is flagged, never guessed. Then a check of the code that runs when the eGPU is removed{drv.can_build ? ", optionally a build against this kernel" : ""}. Nothing is installed. A = ready to try, B = needs a review by hand, C = blocked.</div></PanelSectionRow>
+                <PanelSectionRow><ButtonItem layout="below" disabled={lock || drv.proof_state === "running"} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "proof"]); setTimeout(loadDrv, 15000); return { ok: r.ok, message: r.message ?? "" }; })}>{drv.proof_state === "running" ? "Replaying the last driver update…" : "Replay the last driver update (proof)"}</ButtonItem></PanelSectionRow>
+                {drv.proof && <PanelSectionRow><div style={{ fontSize: "12px" }}>{drv.proof.error ? `Proof failed: ${drv.proof.error}` : <>
+                  <b>{drv.proof.from} → {drv.proof.to}: {drv.proof.automatic} of {drv.proof.total} steps without a person</b>{drv.proof.same_code_as_hand_port ? "; the result is the same code as the hand-made port." : `; differs from the hand-made port in ${drv.proof.differences?.length ?? "?"} files.`}
+                  <div style={{ opacity: 0.75 }}>{drvMethods(drv.proof.patches)}</div></>}</div></PanelSectionRow>}
+                <PanelSectionRow><ToggleField label="Check new NVIDIA releases by itself" description="Daily: every new release is carried over, checked and built as above; the result is kept here, in the support report and as the beta in Setup &amp; updates. Never installs." checked={!!drv.watch} disabled={lock}
+                  onChange={(v) => run(async () => { const r = await nvLabCmd(["driver", "watch", v ? "on" : "off"]); await loadDrv(); return { ok: r.ok, message: r.message ?? "" }; })} /></PanelSectionRow>
+                {!!drv.history?.length && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{drv.history.slice(-5).reverse().map((h, i) => <div key={i}>{new Date(h.t * 1000).toLocaleDateString()} · {h.version}: class {h.class} ({h.by === "watch" ? "by itself" : "checked"})</div>)}</div></PanelSectionRow>}
+                {drv.error && <PanelSectionRow><div style={{ fontSize: "12px" }}>Could not list NVIDIA releases: {drv.error}</div></PanelSectionRow>}
+                {!drv.error && !drv.versions?.length && <PanelSectionRow><div style={{ fontSize: "12px" }}>No NVIDIA release newer than {drv.baseline} yet.</div></PanelSectionRow>}
+                {!!drv.versions?.length && <>
+                  <PanelSectionRow><DropdownItem label="NVIDIA release" rgOptions={drv.versions.map((v) => ({ data: v, label: v }))} selectedOption={drvPick || drv.versions[0]} onChange={(o) => setDrvPick(String(o.data))} /></PanelSectionRow>
+                  <PanelSectionRow><ButtonItem layout="below" disabled={lock || drv.state === "running"} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "check", drvPick || drv.versions![0]]); setTimeout(loadDrv, 2000); return { ok: r.ok, message: r.message ?? "" }; })}>Check (about 50 MB download)</ButtonItem></PanelSectionRow>
+                  {drv.can_build && <PanelSectionRow><ButtonItem layout="below" disabled={lock || drv.state === "running"} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "check", drvPick || drv.versions![0], "--build"]); setTimeout(loadDrv, 2000); return { ok: r.ok, message: r.message ?? "" }; })}>Check and build (a few minutes, busy CPU)</ButtonItem></PanelSectionRow>}
+                </>}
+                {drv.state === "running" && <PanelSectionRow><div style={{ fontSize: "12px" }}>Checking {drv.version}: {drv.step}… <ButtonItem layout="below" onClick={loadDrv}>Refresh</ButtonItem></div></PanelSectionRow>}
+                {drv.state === "done" && drv.report && <PanelSectionRow><div style={{ fontSize: "12px" }}><b>{drv.version}: class {drv.report.class}</b> · {drv.report.summary}
+                  <div style={{ opacity: 0.75 }}>{drvMethods(drv.report.patches)}</div>
+                  {drv.report.patches.filter((x) => x.why?.length).map((x, i) => <div key={"w" + i} style={{ opacity: 0.8 }}>{x.patch.slice(0, 3)}: {x.why!.join("; ")}</div>)}
+                  {drv.report.audit.map((x, i) => <div key={i} style={{ opacity: 0.8 }}>{x.file}: {x.new.length} new, {x.gone.length} gone</div>)}</div></PanelSectionRow>}
+                {drv.state === "done" && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "discard"]); await loadDrv(); return { ok: r.ok, message: r.message ?? "" }; })}>Clear the Driver Lab</ButtonItem></PanelSectionRow>}
+                {drv.can_build && <>
+                  <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Driver trial: the driver in use rebuilt with any lab patches (none yet = an identical rebuild, a rehearsal of the whole path), installed with the same Safe Detach, attach, health check and automatic return as a driver switch. About 10-20 minutes; the eGPU is detached meanwhile. It is never recorded as the driver to use: a reinstall brings the normal build.</div></PanelSectionRow>
+                  <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => showModal(<ConfirmModal strTitle="Start a Driver Lab trial?" strDescription="Safe Detach, rebuild of the driver in use (10-20 minutes), attach and health check. If the eGPU does not come up, the normal build is put back by itself, also after a restart. Close any game first."
+                    strOKButtonText="Start the trial" bDestructiveWarning onOK={() => run(() => driverLabTrial(true))} />)}>Start a driver trial</ButtonItem></PanelSectionRow>
+                  <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(() => driverLabTrial(false))}>Return to the normal driver build</ButtonItem></PanelSectionRow>
+                </>}
+  </>); };
+  const modRows = () => { return (<>
+          {mm?.available && (() => { const others = mm.plugins.filter((p) => !p.disabled).length;
+            return <>
+              <PanelSectionRow><ToggleField label="Mod Maniac diagnostic help" checked={mm.on} disabled={busy}
+                description={mm.on ? `On: ${mm.disabled_by_us.length} other plugin(s) are switched off for testing. Turn off to bring exactly those back.` : "For heavily modded setups: switches every other Decky plugin off for a clean test and lists what to try for the mods and Proton builds found. Nothing is uninstalled."}
+                onChange={(v) => showModal(<ConfirmModal strTitle={v ? "Switch the other plugins off?" : "Switch the plugins back on?"}
+                  strDescription={v ? `${others} other Decky plugin(s) are switched off (Decky's own "disable", nothing is removed) and Decky restarts: this menu closes for a few seconds. Plugins you had off already stay off. Turning this off brings back exactly the ones it switched off.` : `${mm.disabled_by_us.length} plugin(s) come back and Decky restarts: this menu closes for a few seconds.`}
+                  strOKButtonText={v ? "Switch them off" : "Switch them on"} onOK={() => run(async () => { const r = await setModManiac(v); return r; })} />)} /></PanelSectionRow>
+              {/* a nod to tester SilverplayerX, whose 18 plugins and 25 tweaks started this page: counts what is installed, changes nothing */}
+              <PanelSectionRow><ToggleField label="Silver Player rank" checked={!!mm.silver}
+                description="Just for fun, named after the tester who brought 18 plugins and 25 tweaks to one bug hunt. Counts every mod found and gives this setup a rank. Changes nothing."
+                onChange={async (v) => { await setAddon("silver", v); setMm(await getModManiac()); }} /></PanelSectionRow>
+              {mm.silver && <PanelSectionRow><div style={{ fontSize: "12px", padding: "8px 10px", borderRadius: "6px", background: "rgba(192,192,192,0.12)", border: "1px solid rgba(192,192,192,0.35)" }}>
+                <div style={{ fontWeight: 700, fontSize: "14px", color: mm.rank === "Silver Player" ? "#d8dde3" : undefined }}>{mm.rank === "Silver Player" ? "\u{1F948} " : ""}{mm.rank} · {mm.count} mods</div>
+                <div style={{ opacity: 0.8 }}>{mm.parts?.plugins ?? 0} plugins · {mm.parts?.proton ?? 0} Proton builds · {mm.parts?.launch ?? 0} launch commands · {mm.parts?.system ?? 0} system changes</div>
+                <div style={{ opacity: 0.7, marginTop: "2px" }}>{mm.rank === "Silver Player" ? "Top rank (16 or more). Respect. Also: a lot of suspects when something breaks." : mm.rank === "Mod Maniac" ? "6 to 15 mods. Silver Player starts at 16." : mm.rank === "Tinkerer" ? "1 to 5 mods. Mod Maniac starts at 6." : "Nothing but EGPU Buddy. Easy to diagnose."}</div>
+              </div></PanelSectionRow>}
+              {mm.on && <>
+                <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>Test now: does the problem still happen with the plugins off? Then send a support report (Details). Plugins switched off: {mm.disabled_by_us.join(", ") || "none"}.</div></PanelSectionRow>
+                {mm.advice.map((a, i) => <PanelSectionRow key={i}><div style={{ fontSize: "12px" }}>
+                  <div style={{ fontWeight: 600, color: a.level === "test" ? "#f0b429" : undefined }}>{a.title}</div>
+                  <div style={{ opacity: 0.8 }}>{a.detail}</div></div></PanelSectionRow>)}
+              </>}
+            </>; })()}
+  </>); };
+  const vramRows = () => { return (<>
+          {vram?.available && (() => {
+            // chosen vs built vs running: the choice changes nothing until the driver is rebuilt, and a loaded module never changes
+            const want = vram.on, built = vram.built === "applied", rb = vram.rebuild;
+            const st = rb === "running" ? "Driver rebuild running…"
+              : rb === "failed" ? "The driver rebuild failed: see /var/log/egpu-driver-rebuild.log."
+              : vram.built.startsWith("skipped") ? `Not applied: ${vram.built.replace(/^skipped: /, "")}.`
+              : want && built ? (vram.active ? "Active now." : "Built into the installed driver: used the next time the eGPU is plugged in, or after a restart.")
+              : want ? "Pending: rebuild the driver to apply it."
+              : built ? (vram.active ? "Turned off, still in the running driver: rebuild the driver to remove it." : "Turned off: rebuild the driver to remove it.")
+              : "";
+            return <>
+              <PanelSectionRow><ToggleField label="Test patch for vram" checked={want} disabled={busy || rb === "running"}
+                description={`Off by default. Experimental memory-mapping stability fix for the NVIDIA driver (NVIDIA's open pull request #1542, not merged by NVIDIA yet): when the driver fails to add a memory mapping, it no longer damages its own table, which can freeze the screen or crash when a game exits. Meant for testing VRAM tools such as xmem; it is not a performance boost and does not change how memory is used. Needs a driver rebuild (10-20 minutes).${st ? " " + st : ""}`}
+                onChange={(v) => run(async () => { const r = await setVramPatch(v); setVram(await getVramPatch()); return r; })} /></PanelSectionRow>
+              {want !== built && rb !== "running" && !vram.built.startsWith("skipped") && <PanelSectionRow><ButtonItem layout="below" disabled={busy || !vram.version_ok}
+                onClick={() => showModal(<ConfirmModal strTitle="Rebuild the NVIDIA driver?" strDescription={`The NVIDIA driver ${vram.driver} is built again on this device ${want ? "with" : "without"} the test patch for vram (10-20 minutes, keep the charger in; games keep running on the current driver). The new driver is used the next time the eGPU is plugged in, or after a restart.`}
+                  strOKButtonText="Rebuild now" strCancelButtonText="Later" onOK={() => run(async () => { const x = await rebuildDriver(); setVram(await getVramPatch()); return x; })} />)}>
+                {vram.version_ok ? "Rebuild the NVIDIA driver" : `Update the driver to ${vram.driver} first`}</ButtonItem></PanelSectionRow>}
+            </>; })()}
+  </>); };
+  const askAttach = () => showModal(<ConfirmModal strTitle="Attach the eGPU" strDescription="Game Mode restarts on the eGPU display: the screen goes dark for a few seconds. When it is back, reopen this menu to see the result." strOKButtonText="Attach" onOK={() => run(() => attach(false))} />);
+  const askDetach = () => showModal(<ConfirmModal strTitle="Safe Detach" strDescription="Game Mode moves to the handheld screen and the eGPU is removed from the bus: the screen goes dark for a few seconds and the monitor loses signal. Do not unplug yet. When the handheld screen is back, reopen this menu: it says when it is safe to unplug the cable." strOKButtonText="Detach" bDestructiveWarning onOK={() => run(safeDetach)} />);
+  const askScreen = (t: { name: string; label: string; detail: string }) => showModal(<ConfirmModal strTitle={`Show Game Mode on ${t.label}`} strDescription={`${t.detail}\n\nGame Mode restarts on that screen (the current one goes dark for a few seconds). Switch back the same way.`}
+                strOKButtonText="Switch" onOK={() => run(() => setGameScreen(t.name))} />);
+  const askBeta = () => tr && showModal(<ConfirmModal strTitle={`Try beta driver ${tr.beta_ready}`}
+                strDescription={`Beta, not tested by EGPU Buddy: NVIDIA's newest driver ${tr.beta_ready} with EGPU Buddy's patches, carried over by the Driver Lab. The eGPU is safely detached, the driver is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now comes back by itself. You can go back to the main driver ${tr.main} at any time.`}
+                strOKButtonText="Try it" bDestructiveWarning onOK={() => run(startBeta)} />);
+  const askMain = () => tr && showModal(<ConfirmModal strTitle={`Switch to driver ${tr.main}`}
+                strDescription={`The eGPU is safely detached, the NVIDIA driver ${tr.main} is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now (${tr.main_update ? tr.installed : tr.current === "fallback" ? tr.fallback : tr.old}) is put back and attached again by itself. If the machine resets or hangs during the switch, it is put back at the next boot, before the eGPU is used. Keep the charger and the eGPU connected. Everything is logged to /var/log/egpu-driver-trial.log.`}
+                strOKButtonText="Switch now" bDestructiveWarning onOK={() => run(startTrial)} />);
+  const askBack = () => { if (!tr) return; const back = tr.back;
+                showModal(<ConfirmModal strTitle={`Return to ${back}`} strDescription={`The eGPU is safely detached, the driver ${back} is put back (offline, a few minutes) and the eGPU is attached again.`}
+                  strOKButtonText="Return" onOK={() => run(revertTrial)} />); };
+  const setNvCec = (v: boolean) => run(async () => {
+            const r = await setTvOption("nvidia_dp_cec", v); setTrm(await getTvRemote());
+            // a driver built before the CEC patch: offer to build it again now (the patch is in every build from now on)
+            if (v && !trm?.nv_cec?.supported && trm?.nv_cec?.rebuild !== "running") {
+              showModal(<ConfirmModal strTitle="Rebuild the NVIDIA driver with CEC?" strDescription="Your patched NVIDIA driver was built before CEC support was added. EGPU Buddy can build it again now with CEC (10-20 minutes, keep the charger in; games keep running on the current driver). The new driver is used the next time the eGPU is plugged in, or after a restart." strOKButtonText="Rebuild now" strCancelButtonText="Later"
+                onOK={() => run(async () => { const x = await rebuildDriver(); setTrm(await getTvRemote()); return x; })} />);
+            }
+            return r; });
+  const nvCur: Record<string, string | number> = nvEdit ?? nv?.settings ?? {};
+  // every pick saves at once: a pick waiting for Apply was lost when the menu closed
+  const saveNv = (n: Record<string, string | number>) => { setNvEdit(n); run(async () => { const r = await setNvidia(n); if (r.ok) { setNv(await getNvidia()); setNvEdit(null);
+    return { gear, ok: true, message: "Saved: games get it at their next launch (a running game keeps its settings until restarted)." }; } return r; }); };
+  const amdCur: Record<string, string | number> = amdEdit ?? amd?.settings ?? {};
+  // every pick saves at once: a pick waiting for Apply was lost when the menu closed
+  const saveAmd = (n: Record<string, string | number>) => { setAmdEdit(n); run(async () => { const r = await setAmd(n); if (r.ok) { setAmdEdit(null); setAmdS(await getAmd()); } return r; }); };
+  const amdOnce = !!(amd?.game_mode && amd.loader !== "loaded" && amd.enabled);   // saved, but Steam started without the loader
+  const amdCard = amd?.card ?? {}, c = amdCard;
+  const amdCaps = c.cap_min != null && c.cap_max != null && c.cap_max > c.cap_min
+    ? Array.from(new Set([...Array.from({ length: 11 }, (_, i) => Math.round((c.cap_min! + (c.cap_max! - c.cap_min!) * i / 10) / 5) * 5), c.cap_default ?? c.cap_max!, c.cap ?? c.cap_max!]))
+      .filter((w) => w >= c.cap_min! && w <= c.cap_max!).sort((a, b) => a - b) : [];
+  const gmRow = () => { return (<>
+          {s?.gm_status?.state && s.gm_status.state !== "ATTACHED" && s.gm_status.state !== "IDLE" && <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600, color: s.gm_status.state === "SAFE_COMPLETE" || s.gm_status.state === "DETACHED" ? "#4caf50" : s.gm_status.state.includes("DO_NOT") || s.gm_status.state === "FAILED" ? "#ff6b6b" : "#f0b429" }}>{s.gm_status.state === "SAFE_COMPLETE" || s.gm_status.state === "DETACHED" ? "Safe to unplug the cable." : s.gm_status.message}</div></PanelSectionRow>}
+  </>); };
+  const resultRows = () => { return (<>
+          {tr?.message && (tr.running || tr.state === "reverted" || tr.state === "failed") && <PanelSectionRow><div style={{ fontSize: "12px", color: tr.state === "failed" ? "#ff6b6b" : "#f0b429" }}>NVIDIA driver: {tr.message}</div></PanelSectionRow>}
+          {msg && <PanelSectionRow><div style={{ fontSize: "12px" }}>{msg}</div></PanelSectionRow>}
+          {/* Install and uninstall run as background jobs. Without their progress and result HERE, the
+              main page said "uninstall started" and never changed, and the only way to learn whether it
+              had finished or failed was to go digging two pages deep. */}
+          {su?.step && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>{su.step}</div></PanelSectionRow>}
+          {su?.busy === false && su?.rc === 0 && !su?.installed_version &&
+            <PanelSectionRow><div style={{ fontSize: "12px", color: "#4caf50" }}>Uninstalled. The machine is back to how it was.</div></PanelSectionRow>}
+  </>); };
+  const nvExtraRows = () => { if (!nv) return null; return (<>
+          {nvCur.low_latency === "ultra" && pr && !pr.ready && <>
+            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>Ultra needs Proton 10, GE-Proton 10 or Proton Experimental (installed now: {pr.tools.map((t) => t.name).join(", ") || "none found"}). {pr.install?.message ?? ""}</div></PanelSectionRow>
+            <PanelSectionRow><ButtonItem layout="below" disabled={lock || pr.install?.state === "running"} onClick={() => run(async () => { const r = await installProton(); setTimeout(async () => setPr(await getProton()), 3000); return r; })}>
+              {pr.install?.state === "running" ? "Installing GE-Proton…" : "Install latest GE-Proton"}</ButtonItem></PanelSectionRow></>}
+          {nvCur.low_latency === "ultra" && pr?.ready && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Ultra: pick {pr.tools.filter((t) => t.ok).map((t) => t.name).join(" or ")} for the game (Properties &gt; Compatibility), or for every game in Steam Settings &gt; Compatibility. {pr.install?.state === "done" ? pr.install.message : ""}</div></PanelSectionRow>}
+          {(() => { const once = s?.game_mode && nv.loader !== "loaded" && !!nv.enabled;   // the loader is not in this Game Mode yet: one restart
+            return once && <PanelSectionRow><ButtonItem layout="below" disabled={lock || gameUp} onClick={() => run(() => applyNvidia())}>
+              {gameUp ? "Exit the game (one-time restart)" : nvb ? "Apply (one-time Steam restart)" : "Apply (one-time Game Mode restart)"}</ButtonItem></PanelSectionRow>; })()}
+  </>); };
+  const amdExtraRows = () => { if (!amd) return null; return (<>
+          {(amdCur.afmf ?? "off") !== "off" && !amd.afmf?.installed && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await amdAfmf(true); setAmdS(await getAmd()); return r; })}>
+            Install Fluid Motion Frames (afmf-linux {amd.afmf?.version})</ButtonItem></PanelSectionRow>}
+          {amd.afmf?.lsfg && (amdCur.afmf ?? "off") !== "off" && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ffb36b" }}>lsfg-vk is installed: it is kept out of games while Fluid Motion Frames is on (the two hang together).</div></PanelSectionRow>}
+          {String(amdCur.fsr4 ?? "").startsWith("4.1.2") && !amd.fsr4_412?.installed && <>
+            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>{amd.fsr4_412?.state === "running" ? amd.fsr4_412.message : `FSR 4.1.2 comes inside AMD's Windows driver package: about 1 GB is downloaded from AMD once, the FSR file is kept (85 MB) and the rest deleted.${amd.fsr4_412?.state === "failed" ? ` ${amd.fsr4_412.message}` : ""}`}</div></PanelSectionRow>
+            {amd.fsr4_412?.state !== "running" && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await amdFsr4(true); setAmdS(await getAmd()); return r; })}>Download FSR 4.1.2</ButtonItem></PanelSectionRow>}</>}
+          {amd.fsr4_412?.installed && !String(amdCur.fsr4 ?? "").startsWith("4.1.2") && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await amdFsr4(false); setAmdS(await getAmd()); return r; })}>Remove FSR 4.1.2 (frees 85 MB)</ButtonItem></PanelSectionRow>}
+          {amdCur.fsr4 === "latest" && pr && !pr.tools.some((t) => /GE-Proton/i.test(t.name)) && <>
+            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>FSR 4 upgrade needs GE-Proton (none installed). {pr.install?.message ?? ""}</div></PanelSectionRow>
+            <PanelSectionRow><ButtonItem layout="below" disabled={lock || pr.install?.state === "running"} onClick={() => run(async () => { const r = await installProton(); setTimeout(async () => setPr(await getProton()), 3000); return r; })}>
+              {pr.install?.state === "running" ? "Installing GE-Proton…" : "Install latest GE-Proton"}</ButtonItem></PanelSectionRow></>}
+          {amdCur.fsr4 === "latest" && pr?.tools.some((t) => /GE-Proton/i.test(t.name)) && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>FSR 4: pick {pr.tools.filter((t) => /GE-Proton/i.test(t.name)).map((t) => t.name).slice(-1)[0]} for the game (Properties &gt; Compatibility). {pr.install?.state === "done" ? pr.install.message : ""}</div></PanelSectionRow>}
+          {amdOnce && <PanelSectionRow><ButtonItem layout="below" disabled={lock || !!amd.game} onClick={() => run(() => applyAmd())}>
+            {amd.game ? "Exit the game (one-time restart)" : "Apply (one-time Game Mode restart)"}</ButtonItem></PanelSectionRow>}
+  </>); };
+  const setVrr = (v: boolean) => run(async () => { const was = live?.vrr ?? 0; const r = await setLive("vrr", v ? 1 : 0); setLive_(await getLive());
+              if (r.ok && v) showModal(<KeepVrr onDone={async (kept) => { if (kept) await confirmLive(); else await setLive("vrr", was); setLive_(await getLive()); setMsg(kept ? "Variable refresh rate kept." : "Variable refresh rate switched back."); }} />);
+              return r; });
+  const setAwakeNow = (v: boolean) => run(async () => { const r = await setKeepAwake(v); const a = await getKeepAwake(); setAwake(a);
+              await (v ? steamSleep(0, 0) : steamSleep(a.prev[0], a.prev[1])); return r; });
+  const setBestRes = (v: boolean) => run(async () => { const r = await setGameRes(v); setGr(await getGameRes()); return r; });
+  const setBigArt = (v: boolean) => run(async () => { const r = await setSteamUi(v); setSui(await getSteamUi()); if (r.ok && r.restart) { const g = await restartGamemode(); return { ok: true, message: `${r.message} ${g.message}` }; } return r; });
+  const setLiveNow = (k: string, v: number) => run(async () => { const r = await setLive(k, v); setLive_(await getLive()); return r; });
   // An AMD or Intel eGPU needs neither the patched nvidia-open build (the long part of an install)
   // nor the GBM-scanout gamescope (that exists only to fix the NVIDIA scan-out corruption).
   // Everything else - hot-plug attach, safe detach, cable-pull recovery, the session fallback,
   // audio follow - is vendor-neutral and is still installed.
+
+  return {
+    setAwakeNow, setBestRes, setBigArt, needs, wants, tab, setTab_, setTab, nv, setNv, nvEdit, setNvEdit_, setNvEdit, live, setLive_, amd, setAmdS, amdEdit, setAmdEdit, ags, setAgs, pr,
+    setPr, gs, setGs, logOpen, setLogOpen, su, setSu, up, setUp, tv, setTv, trm, setTrm, vram, setVram, cecAdv, setCecAdv, lab, setLab, drv, setDrv,
+    drvPick, setDrvPick, perGame, setPerGame, labScope, setLabScope, loadDrv, vers, setVers, pickVer, setPickVer, tpad, setTpad, ad, setAd, mm, setMm,
+    usb4, setUsb4, report, setReport, share, setShare, gr, setGr, sui, setSui, lpad, setLpad, gk, setGk, shaders, setShaders, awake, setAwake, tr, setTr,
+    staleChecked, s, setS, scr, setScr, msg, setMsg, busyNow, setBusy, busy, pl, setPl, off, setOff, clk, setClk, pt, setPt, xoff, setXoff, intro,
+    setIntro, introAsked, refresh, vend, gameUp, keepFocus, lock, running, run, gear, nvb, tel, plMin, plNow, plOk, xg, xgCap, clkMax, xgTop, xgLive,
+    ptNow, xoffNow, lightOn, introTimer, endIntro, lightFx, clkNow, controlsOk, egpuMounted, tvWakes, askUninstall, WHAT, withConflictCheck,
+    withKernelAsk, confirmInstall, confirmInstallNow, driverMissing, behind, needsInstall, updateReady, installFor, installClick, noticeRows, reportRows,
+    xgRows, powerRows, shaderRows, presetRows, labRows, labScreenRows, undervoltRows, perfRows, driverLabRows, modRows, vramRows, askAttach, askDetach,
+    askScreen, askBeta, askMain, askBack, setNvCec, nvCur, saveNv, amdCur, saveAmd, amdOnce, amdCard, amdCaps, gmRow, resultRows, nvExtraRows,
+    amdExtraRows, setVrr, setLiveNow, plMax, clkMin,
+  };
+}
+type Buddy = ReturnType<typeof useBuddy>;
+
+// The classic look: one side panel with a page switcher (Setup > "New look" off)
+function Classic() {
+  const {
+    tab, setTab, nv, setNv, setNvEdit, live, setLive_, amd, setAmdS, setAmdEdit, ags, gs, logOpen, setLogOpen, su, up, tv, trm, setTrm, cecAdv, setCecAdv,
+    lab, setLab, drv, setDrv, loadDrv, vers, setVers, pickVer, setPickVer, tpad, setTpad, ad, usb4, gr, sui, lpad, setLpad, gk, setGk,
+    awake, tr, s, scr, setScr, msg, setMsg, busy, refresh, gameUp, keepFocus, lock, run, gear, nvb, tel, xg, xgCap, xgLive, tvWakes,
+    askUninstall, confirmInstall, behind, installFor, noticeRows, reportRows, xgRows, powerRows, shaderRows, presetRows, labRows, labScreenRows,
+    undervoltRows, perfRows, driverLabRows, modRows, vramRows, askAttach, askDetach, askScreen, askBeta, askMain, askBack, setNvCec, nvCur, saveNv,
+    amdCur, saveAmd, amdCard, amdCaps, gmRow, resultRows, nvExtraRows, amdExtraRows, setVrr, setAwakeNow, setBestRes, setBigArt,
+  } = useBuddy();
 
   return (
     <>
@@ -924,69 +1329,21 @@ function Content() {
       {tab === "main" && (
         <PanelSection title={nvb ? "GPU" : "eGPU"}>
           <PanelSectionRow><div className={staticClasses.Text}>{s ? (nvb ? `${gpuName(tel["name"]) || "NVIDIA GPU"} · ${s.driver_loaded ? `driver ${tel["driver_version"] ?? ""}` : "driver not loaded"}${s.game_mode ? "" : " · Desktop"}` : stateLine(s)) : "Loading…"}</div></PanelSectionRow>
-          {su?.unsupported && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.unsupported}</div></PanelSectionRow>}
-          {su?.gamescope_carrying && (
-            <PanelSectionRow><div style={{ fontSize: "12px", padding: "6px", borderRadius: "4px", background: "rgba(255, 196, 0, 0.12)" }}>
-              <b>SteamOS changed its Game Mode (update or channel switch).</b> EGPU Buddy is carrying its Game Mode fixes over to gamescope {su.gamescope_carrying.to}{su.gamescope_carrying.started ? ` (started ${Math.max(0, Math.round((Date.now() / 1000 - su.gamescope_carrying.started) / 60))} min ago, about 10-15 min` : " (about 10-15 min"}{su.gamescope_carrying.try && su.gamescope_carrying.try !== "1" ? `, try ${su.gamescope_carrying.try} of 3` : ""}). Game Mode keeps working meanwhile. Please wait for it: keep the device on and plugged in, and do not update SteamOS or switch its channel again until it says it is done.
-            </div></PanelSectionRow>
-          )}
-          {su?.driver_building && !su.busy && (
-            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{su.driver_building.includes("prebuild") ? "A SteamOS update is ready: EGPU Buddy is preparing the eGPU driver for it. Restart once it says it is done." : "SteamOS changed the kernel: EGPU Buddy is building the eGPU driver for it in the background (a few minutes). The eGPU works again by itself when it is done; nothing to install."}</div></PanelSectionRow>
-          )}
-          {needsInstall && su && !su.busy && su.rc !== 0 && (
-            <>
-              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{su.installed_version && !su.helpers_present ? "System files are missing (OS update)." : behind ? `Plugin ${su.payload_version} is in; its system files finish installing by themselves (after any running game is closed), or press Update system integration.` : driverMissing ? "The NVIDIA driver is not installed. Keep the eGPU unplugged." : su.installed_version ? "Setup is incomplete." : "Not installed yet. Install asks which GPU type you use: NVIDIA, or AMD / Intel (beta)."}</div></PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={() => installClick()}>{behind && su.helpers_present ? "Update system integration" : su.installed_version ? "Repair system integration" : "Install system integration"}</ButtonItem></PanelSectionRow>
-            </>
-          )}
-          {updateReady && !su?.busy && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Version {up!.available} is available.</div></PanelSectionRow>}
-          {updateReady && !su?.busy && <ReleaseNotes label={`What's new in ${up!.available}`} />}
-          {updateReady && !su?.busy && <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => up?.needs_detach ? confirmInstall(`Update to ${up!.available}`, () => updateInPlace(up!.available), () => updateDetached(up!.available)) : withKernelAsk(() => run(() => updateInPlace(up!.available)))}>Update to {up!.available}</ButtonItem></PanelSectionRow>}
-          {up?.state && <PanelSectionRow><div style={{ fontSize: "12px", color: up.state.includes("failed") ? "#ff6b6b" : undefined, opacity: up.state.includes("failed") ? 1 : 0.8 }}>{up.state}</div></PanelSectionRow>}
-          {su?.busy && <PanelSectionRow><Progress pct={su.progress} title={(su.step.startsWith("update") || up?.state.startsWith("installing")) ? "Updating" : "Installing"} step={su.step} started={su.started} expect={su.expect} /></PanelSectionRow>}
-          {su && !su.busy && su.rc === 0 && (
-            <>
-              {su.needs_reboot ? (
-                <>
-                  <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>
-                    {su.egpu_on_bus
-                      ? "Installed. One reboot activates the kernel parameters \u2014 the eGPU can stay plugged in."
-                      : "Installed. One reboot activates the kernel parameters. DO NOT CONNECT THE eGPU UNTIL AFTER THAT REBOOT \u2014 the protections that stop a cable event resetting the machine are kernel parameters, and they are not active yet."}
-                  </div></PanelSectionRow>
-                  <PanelSectionRow><ButtonItem layout="below" onClick={() => run(rebootSystem)}>Reboot the system</ButtonItem></PanelSectionRow>
-                </>
-              ) : (
-                <>
-                  {su.gm_restart ? (<>
-                    <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Installed. A few changed files are only read when Game Mode starts: they apply at the next start, or restart it now.</div></PanelSectionRow>
-                    <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => run(restartGamemode)}>Restart Game Mode now</ButtonItem></PanelSectionRow>
-                  </>) : <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Installed. Nothing else to do.</div></PanelSectionRow>}
-                </>
-              )}
-            </>
-          )}
-          {su && !su.busy && su.cmdline_pending && su.rc !== 0 && (
-            <>
-              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Reboot to activate the kernel parameters (eGPU unplugged).</div></PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={busy || gameUp} onClick={() => run(rebootSystem)}>Reboot the system</ButtonItem></PanelSectionRow>
-            </>
-          )}
-          {su && !su.unsupported && !su.busy && su.rc !== null && su.rc !== 0 && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.setup_error || (su.rc === 21 ? (nvb ? "The NVIDIA card is in use, so the update is staged: it installs by itself at the next reboot." : "Nothing was changed: the eGPU driver is in use. Safe Detach, unplug the eGPU, then try again.") : su.rc === 20 ? "Everything is installed except the NVIDIA driver, which could not be built. Keep the eGPU unplugged, check the internet connection and press Repair. Details: Show setup & updates." : `Install failed (rc ${su.rc}). Log: /tmp/egpu-buddy-setup.log`)}</div></PanelSectionRow>}
+          {noticeRows()}
           {!nvb && !!s?.resets?.count && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>This device was reset by its hardware {s.resets.count === 1 ? "once" : `${s.resets.count} times`} while the eGPU was connected (last: {s.resets.last}). Always use Safe Detach before unplugging.</div></PanelSectionRow>}
           {s && !s.game_mode && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>In Desktop mode use the {appName()} desktop app.</div></PanelSectionRow>}
           {!nvb && gameUp && s?.game_mode && <PanelSectionRow><div style={{ fontSize: "12px", color: "#f0b429" }}>A game is running. Exit it first to switch screens, attach or detach the eGPU: each of these restarts Game Mode.</div></PanelSectionRow>}
           {!nvb && <>
           {s?.attach_pending && <PanelSectionRow><div style={{ fontSize: "12px" }}>eGPU plugged in. Close the game, then press Attach.</div></PanelSectionRow>}
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy || !s?.game_mode || gameUp || (s?.present && (s?.on_egpu || s?.egpu_handheld))} onClick={() => showModal(<ConfirmModal strTitle="Attach the eGPU" strDescription="Game Mode restarts on the eGPU display: the screen goes dark for a few seconds. When it is back, reopen this menu to see the result." strOKButtonText="Attach" onOK={() => run(() => attach(false))} />)}>Attach eGPU</ButtonItem>
+            <ButtonItem layout="below" disabled={busy || !s?.game_mode || gameUp || (s?.present && (s?.on_egpu || s?.egpu_handheld))} onClick={askAttach}>Attach eGPU</ButtonItem>
           </PanelSectionRow>
           {s?.game_mode && (s.on_egpu || s.egpu_handheld) && !s.output.startsWith("eDP") && su?.installed_vendor !== "amd" && (
             <PanelSectionRow><Focusable flow-children="row" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "13px" }}>
               <span>Game Mode is on {screenName(s)}</span>{gear(s.output.split(",")[0], screenName(s))}</Focusable></PanelSectionRow>)}
           {s?.game_mode && (s.on_egpu || s.egpu_handheld) && screenTargets(s, tvWakes).filter((t) => t.name !== s.output).map((t) => (
             <PanelSectionRow key={t.name}><Focusable flow-children="row" style={{ position: "relative" }}><ButtonItem layout="below" disabled={busy || gameUp}
-              onClick={() => showModal(<ConfirmModal strTitle={`Show Game Mode on ${t.label}`} strDescription={`${t.detail}\n\nGame Mode restarts on that screen (the current one goes dark for a few seconds). Switch back the same way.`}
-                strOKButtonText="Switch" onOK={() => run(() => setGameScreen(t.name))} />)}>
+              onClick={() => askScreen(t)}>
                 {/* picture above the text: beside it, the text was squeezed into a narrow column */}
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" }}><span style={{ flex: "0 0 auto" }}>{(t as any).photo ? <Pic {...(t as any).photo} width={96} minH={40} /> : <span dangerouslySetInnerHTML={{ __html: t.icon }} />}</span>
                   {/* the handheld: bigger outline, its exact model under it, smaller text */}
@@ -996,18 +1353,11 @@ function Content() {
               {t.name !== "eDP-1" && su?.installed_vendor !== "amd" && gear(t.name, t.label, { position: "absolute", top: "6px", right: "6px" })}</Focusable></PanelSectionRow>
           ))}
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy || !s?.game_mode || !s?.present || gameUp} onClick={() => showModal(<ConfirmModal strTitle="Safe Detach" strDescription="Game Mode moves to the handheld screen and the eGPU is removed from the bus: the screen goes dark for a few seconds and the monitor loses signal. Do not unplug yet. When the handheld screen is back, reopen this menu: it says when it is safe to unplug the cable." strOKButtonText="Detach" bDestructiveWarning onOK={() => run(safeDetach)} />)}>Safe Detach</ButtonItem>
+            <ButtonItem layout="below" disabled={busy || !s?.game_mode || !s?.present || gameUp} onClick={askDetach}>Safe Detach</ButtonItem>
           </PanelSectionRow>
-          {s?.gm_status?.state && s.gm_status.state !== "ATTACHED" && s.gm_status.state !== "IDLE" && <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600, color: s.gm_status.state === "SAFE_COMPLETE" || s.gm_status.state === "DETACHED" ? "#4caf50" : s.gm_status.state.includes("DO_NOT") || s.gm_status.state === "FAILED" ? "#ff6b6b" : "#f0b429" }}>{s.gm_status.state === "SAFE_COMPLETE" || s.gm_status.state === "DETACHED" ? "Safe to unplug the cable." : s.gm_status.message}</div></PanelSectionRow>}
+          {gmRow()}
           </>}
-          {tr?.message && (tr.running || tr.state === "reverted" || tr.state === "failed") && <PanelSectionRow><div style={{ fontSize: "12px", color: tr.state === "failed" ? "#ff6b6b" : "#f0b429" }}>NVIDIA driver: {tr.message}</div></PanelSectionRow>}
-          {msg && <PanelSectionRow><div style={{ fontSize: "12px" }}>{msg}</div></PanelSectionRow>}
-          {/* Install and uninstall run as background jobs. Without their progress and result HERE, the
-              main page said "uninstall started" and never changed, and the only way to learn whether it
-              had finished or failed was to go digging two pages deep. */}
-          {su?.step && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>{su.step}</div></PanelSectionRow>}
-          {su?.busy === false && su?.rc === 0 && !su?.installed_version &&
-            <PanelSectionRow><div style={{ fontSize: "12px", color: "#4caf50" }}>Uninstalled. The machine is back to how it was.</div></PanelSectionRow>}
+          {resultRows()}
           <PanelSectionRow><ButtonItem layout="below" disabled={busy || !!su?.busy} onClick={() => run(() => checkUpdate(false))}>Check for updates</ButtonItem></PanelSectionRow>
           {su?.installed_version && <PanelSectionRow><ButtonItem layout="below" disabled={busy || !!su?.busy} onClick={async () => setVers(vers ? null : await getVersions())}>{vers ? "▾" : "▸"} Install another version</ButtonItem></PanelSectionRow>}
           {vers && (vers.versions.length ? <>
@@ -1072,101 +1422,18 @@ function Content() {
           </PanelSection>
           {(
             <PanelSection title="Support report">
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={async () => { setReport(null); setShare(null); try { setReport(await makeReport()); } catch { setMsg("Could not make the report."); } }}>Save support report to Desktop</ButtonItem></PanelSectionRow>
-              {report && (<>
-                <PanelSectionRow><div style={{ fontSize: "12px" }}>Scan with your phone to open a new GitHub issue with the report summary filled in. The full report is saved as <b>{report.file}</b>: attach it to the issue.</div></PanelSectionRow>
-                <PanelSectionRow><div style={{ width: "240px", margin: "0 auto", background: "#fff", borderRadius: "4px" }} dangerouslySetInnerHTML={{ __html: qrSvg(report.url) }} /></PanelSectionRow>
-                <Row k="Code" v={report.code} />
-                {/* Send to phone: the full report straight to a phone on the same Wi-Fi, for users who cannot reach the desktop */}
-                <PanelSectionRow><ButtonItem layout="below" onClick={async () => { try { setShare(await shareReport(report.code)); } catch { setShare({ ok: false, message: "Could not share the report." }); } }}>Send full report to phone</ButtonItem></PanelSectionRow>
-                {share && !share.ok && <PanelSectionRow><div style={{ fontSize: "12px" }}>{share.message}</div></PanelSectionRow>}
-                {share?.ok && share.url && (<>
-                  <PanelSectionRow><div style={{ fontSize: "12px" }}>Phone on the same Wi-Fi: scan to download the full report, then attach it to the issue or send it on Discord. The link works for {share.minutes} minutes, for this file only.</div></PanelSectionRow>
-                  <PanelSectionRow><div style={{ width: "240px", margin: "0 auto", background: "#fff", borderRadius: "4px" }} dangerouslySetInnerHTML={{ __html: qrSvg(share.url) }} /></PanelSectionRow>
-                </>)}
-              </>)}
-              <PanelSectionRow><div style={{ fontSize: "11px", opacity: 0.75 }}>{nvb ? "One file with everything NV GPU Buddy logs (versions, GPU, screens, Game Mode, NVIDIA settings and the system log), saved in the Desktop folder. Also in Desktop Mode: \"Support report\" in the NV GPU Buddy app." : "One file with everything EGPU Buddy logs (versions, GPU and link, screens, Game Mode, attach, Safe Detach, driver trial and the system log), saved in the Desktop folder. Also in Desktop Mode: \"Support report\" in the EGPU Buddy app."} No serial numbers, Wi-Fi names, IP addresses or user names.</div></PanelSectionRow>
+          {reportRows()}
             </PanelSection>
           )}
           {s.present && xg && s.driver_loaded && (
             <PanelSection title="XG Mobile">
-              {intro && (<PanelSectionRow><img src={intro.src} onClick={endIntro}
-                style={{ width: "100%", display: "block", borderRadius: "4px", transition: "opacity 0.6s", opacity: intro.fading ? 0 : 1 }} /></PanelSectionRow>)}
-              {!plOk && (<>
-              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>NVIDIA does not let the driver set this GPU's power limit (its cap is {xgTop} W). A power target below it makes EGPU Buddy hold the GPU there by limiting its clock{xgLive.target && xgLive.cap ? ` (now ${xgLive.cap} MHz)` : ""}.</div></PanelSectionRow>
-              <PanelSectionRow>
-                <SliderField label={ptNow >= xgTop ? "Power target: none" : "Power target (W)"} value={ptNow} min={40} max={xgTop} step={5} showValue onChange={setPt} />
-              </PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && pt === null)} onClick={() => { if (keepFocus && pt === null) return; const w = ptNow >= xgTop ? 0 : ptNow; setPt(null); run(() => xgmPower(w)); }}>Apply power target</ButtonItem></PanelSectionRow>
-              </>)}
-              <PanelSectionRow>
-                <DropdownItem label="Fan mode" selectedOption={s.xgm?.fan ?? "auto"} disabled={lock}
-                  rgOptions={[["auto", "Auto (the XG Mobile's own)"], ["quiet", "Quiet"], ["balanced", "Balanced"], ["performance", "Performance"], ["max", "Max"],
-                    ...(s.xgm?.curve ? [["custom", "Custom (made in the desktop app)"]] : [])].map(([data, label]) => ({ data, label }))}
-                  onChange={(o) => run(() => xgmFan(String(o.data)))} />
-              </PanelSectionRow>
-              <PanelSectionRow><ToggleField label="Lights" checked={lightOn} disabled={lock} onChange={(v) => run(() => xgmLight(v))} /></PanelSectionRow>
-              {lightOn && (<>
-              <PanelSectionRow>
-                <DropdownItem label="Light effect" selectedOption={s.xgm?.effect ?? "static"} disabled={lock}
-                  rgOptions={[["static", "Static"], ["breathe", "Breathe"], ["cycle", "Color cycle"], ["rainbow", "Rainbow"], ["strobe", "Strobe"]].map(([data, label]) => ({ data, label }))}
-                  onChange={(o) => lightFx(String(o.data))} />
-              </PanelSectionRow>
-              <PanelSectionRow>
-                <DropdownItem label="Light color" selectedOption={s.xgm?.color ?? "ff0000"} disabled={lock}
-                  rgOptions={XGM_COLORS.map(([data, label]) => ({ data, label }))} onChange={(o) => lightFx("", String(o.data))} />
-              </PanelSectionRow>
-              <PanelSectionRow>
-                <DropdownItem label="Light speed" selectedOption={s.xgm?.speed ?? "normal"} disabled={lock}
-                  rgOptions={[["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]].map(([data, label]) => ({ data, label }))} onChange={(o) => lightFx("", "", String(o.data))} />
-              </PanelSectionRow>
-              <PanelSectionRow>
-                <SliderField label="Light brightness" value={s.xgm?.brightness ?? 3} min={0} max={3} step={1} notchCount={4} notchTicksVisible showValue disabled={lock}
-                  onChange={(v) => run(() => xgmSet("brightness", String(v)))} />
-              </PanelSectionRow>
-              </>)}
-              <PanelSectionRow>
-                <SliderField label="Core clock offset (MHz)" value={xoffNow[0]} min={-300} max={300} step={15} showValue onChange={(v) => setXoff([v, xoffNow[1]])} />
-              </PanelSectionRow>
-              <PanelSectionRow>
-                <SliderField label="Memory clock offset (MHz)" value={xoffNow[1]} min={-1000} max={1500} step={50} showValue onChange={(v) => setXoff([xoffNow[0], v])} />
-              </PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && xoff === null)} onClick={() => { if (keepFocus && xoff === null) return; const [c, m] = xoffNow; setXoff(null); run(() => xgmSet("offset", `${c}:${m}`)); }}>Apply clock offsets</ButtonItem></PanelSectionRow>
-              {!controlsOk && msg && <PanelSectionRow><div style={{ fontSize: "12px" }}>{msg}</div></PanelSectionRow>}
+          {xgRows()}
             </PanelSection>
           )}
-          {!s.present ? null : controlsOk ? (
-            <PanelSection title="Power controls">
-              {plOk ? (<>
-              <PanelSectionRow>
-                <SliderField label="Power limit (W)" value={plNow} min={plMin} max={plMax} step={5} showValue onChange={setPl} />
-              </PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && pl === null)} onClick={() => (keepFocus && pl === null) ? undefined : run(() => setPowerLimit(plNow))}>Apply power limit</ButtonItem></PanelSectionRow>
-              </>) : (
-              <>
-              {!xg && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>This GPU does not take a power limit from the driver (a laptop-class GPU, as in an ASUS XG Mobile): the dock sets its power{xgCap !== null ? ` (cap now ${xgCap} W${Number.isFinite(plMax) ? `, at most ${Math.round(plMax)} W` : ""})` : ""}. Limit its clock instead to lower power and heat.</div></PanelSectionRow>}
-              {!xg && clkMax > 0 && (<>
-              <PanelSectionRow>
-                <SliderField label="Max GPU clock (MHz)" value={clkNow} min={clkMin} max={clkMax} step={15} showValue onChange={setClk} />
-              </PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock || (!keepFocus && clk === null)} onClick={() => (keepFocus && clk === null) ? undefined : run(() => setClockLimit(clkNow))}>Apply clock limit</ButtonItem></PanelSectionRow>
-              </>)}
-              </>
-              )}
-              {!xg && (<>
-              <PanelSectionRow>
-                <SliderField label="Core clock offset (MHz)" value={off} min={-300} max={300} step={15} showValue onChange={setOff} />
-              </PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(() => setCoreOffset(off))}>Apply offset</ButtonItem></PanelSectionRow>
-              </>)}
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => { setOff(0); setPl(null); setClk(null); setPt(null); setXoff(null); run(resetClocks); }}>Reset clocks</ButtonItem></PanelSectionRow>
-              {msg && <PanelSectionRow><div style={{ fontSize: "12px" }}>{msg}</div></PanelSectionRow>}
-            </PanelSection>
-          ) : (
-            <PanelSection title="Power controls"><PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{nvb ? "Available when the NVIDIA driver is loaded." : "Available when Game Mode runs on the eGPU. On the handheld GPU, Game Mode's own performance menu applies."}</div></PanelSectionRow></PanelSection>
-          )}
+          {powerRows()}
         </>
       )}
+      {tab === "setup" && <PanelSection title="Look"><PanelSectionRow><LookSwitch /></PanelSectionRow></PanelSection>}
       {tab === "setup" && (
         <PanelSection title="System integration">
           {su?.unsupported && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ff6b6b" }}>{su.unsupported}</div></PanelSectionRow>}
@@ -1261,23 +1528,17 @@ function Content() {
           </div></PanelSectionRow>
           {tr.beta_ready && tr.current !== "beta" && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || !!su?.busy || gameUp || !s?.game_mode}
-              onClick={() => showModal(<ConfirmModal strTitle={`Try beta driver ${tr.beta_ready}`}
-                strDescription={`Beta, not tested by EGPU Buddy: NVIDIA's newest driver ${tr.beta_ready} with EGPU Buddy's patches, carried over by the Driver Lab. The eGPU is safely detached, the driver is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now comes back by itself. You can go back to the main driver ${tr.main} at any time.`}
-                strOKButtonText="Try it" bDestructiveWarning onOK={() => run(startBeta)} />)}>Try beta driver {tr.beta_ready}</ButtonItem></PanelSectionRow>
+              onClick={askBeta}>Try beta driver {tr.beta_ready}</ButtonItem></PanelSectionRow>
           )}
           {tr.message && <PanelSectionRow><div style={{ fontSize: "12px", color: tr.state === "failed" ? "#ff6b6b" : tr.state === "kept" ? "#4caf50" : "#f0b429" }}>{tr.message}</div></PanelSectionRow>}
           {(tr.current !== "main" || tr.main_update) && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || !!su?.busy || gameUp || !s?.game_mode}
-              onClick={() => showModal(<ConfirmModal strTitle={`Switch to driver ${tr.main}`}
-                strDescription={`The eGPU is safely detached, the NVIDIA driver ${tr.main} is downloaded from NVIDIA (about 530 MB) and built on this device (10-20 minutes, about 6 GB free space needed while building), then the eGPU is attached with it and checked. If it does not come up, the driver you are on now (${tr.main_update ? tr.installed : tr.current === "fallback" ? tr.fallback : tr.old}) is put back and attached again by itself. If the machine resets or hangs during the switch, it is put back at the next boot, before the eGPU is used. Keep the charger and the eGPU connected. Everything is logged to /var/log/egpu-driver-trial.log.`}
-                strOKButtonText="Switch now" bDestructiveWarning onOK={() => run(startTrial)} />)}>Switch to driver {tr.main}</ButtonItem></PanelSectionRow>
+              onClick={askMain}>Switch to driver {tr.main}</ButtonItem></PanelSectionRow>
           )}
           {/* 610 / 615 are no longer offered (owner, 2026-12-02): a return only to the 620 build an update replaced */}
           {tr.current === "main" && !!tr.back && /^620\./.test(tr.back) && tr.back !== tr.main && (
             <PanelSectionRow><ButtonItem layout="below" disabled={busy || tr.running || gameUp || !s?.game_mode}
-              onClick={() => { const back = tr.back;
-                showModal(<ConfirmModal strTitle={`Return to ${back}`} strDescription={`The eGPU is safely detached, the driver ${back} is put back (offline, a few minutes) and the eGPU is attached again.`}
-                  strOKButtonText="Return" onOK={() => run(revertTrial)} />); }}>{`Return to the previous driver ${tr.back}`}</ButtonItem></PanelSectionRow>
+              onClick={askBack}>{`Return to the previous driver ${tr.back}`}</ButtonItem></PanelSectionRow>
           )}
           {tr.log && <PanelSectionRow><ButtonItem layout="below" onClick={() => setLogOpen(logOpen === "trial" ? "" : "trial")}>{logOpen === "trial" ? "Hide driver log" : "Show driver log"}</ButtonItem></PanelSectionRow>}
           {tr.log && logOpen === "trial" && <PanelSectionRow><div style={{ fontSize: "10px", whiteSpace: "pre-wrap", opacity: 0.8 }}>{tr.log}</div></PanelSectionRow>}
@@ -1296,13 +1557,12 @@ function Content() {
       {tab === "setup" && awake && (
         <PanelSection title="Sleep">
           <PanelSectionRow><ToggleField label="Keep awake" disabled={!awake.egpu && !awake.enabled} description={`Off by default. On: while the eGPU is plugged in, the machine never goes to sleep by itself (Steam's sleep timers are set to Never and put back when you switch it off). The Sleep button still works, and screens still turn off when idle and wake on mouse, keyboard or controller. Without an eGPU it pauses and comes back with the eGPU.${awake.enabled && !awake.egpu ? " Paused: no eGPU plugged in." : ""}`}
-            checked={awake.enabled} onChange={(v) => run(async () => { const r = await setKeepAwake(v); const a = await getKeepAwake(); setAwake(a);
-              await (v ? steamSleep(0, 0) : steamSleep(a.prev[0], a.prev[1])); return r; })} /></PanelSectionRow>
+            checked={awake.enabled} onChange={setAwakeNow} /></PanelSectionRow>
         </PanelSection>
       )}
       {tab === "setup" && gr && (
         <PanelSection title="Games">
-          <PanelSectionRow><ToggleField label="Best resolution and refresh rate on every screen" description="On by default. Steam runs big external screens (XR glasses in ultrawide, 1440p, 4K) at 1920x1080 and starts games there with black bars. With this on, Game Mode uses each screen's highest resolution and refresh rate, follows the glasses into and out of ultrawide, and games start at the screen's size. Games you set yourself are left alone; switching this off leaves Steam's settings as they are." checked={gr.enabled} onChange={(v) => run(async () => { const r = await setGameRes(v); setGr(await getGameRes()); return r; })} /></PanelSectionRow>
+          <PanelSectionRow><ToggleField label="Best resolution and refresh rate on every screen" description="On by default. Steam runs big external screens (XR glasses in ultrawide, 1440p, 4K) at 1920x1080 and starts games there with black bars. With this on, Game Mode uses each screen's highest resolution and refresh rate, follows the glasses into and out of ultrawide, and games start at the screen's size. Games you set yourself are left alone; switching this off leaves Steam's settings as they are." checked={gr.enabled} onChange={setBestRes} /></PanelSectionRow>
         </PanelSection>
       )}
       {tab === "setup" && !nvb && gk?.available && (() => {
@@ -1323,27 +1583,13 @@ function Content() {
       {tab === "shaders" && (
         <PanelSection title="Shader caches">
           <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("setup")}>Back to setup</ButtonItem></PanelSectionRow>
-          <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Per game: shared (both GPUs use it), handheld (AMD) and eGPU (NVIDIA). Deleting is safe: Steam builds them again, which takes time at the next start.{shaders?.game_running ? " Exit the game to delete." : ""}</div></PanelSectionRow>
-          {!shaders && <PanelSectionRow><div className={staticClasses.Text}>Reading…</div></PanelSectionRow>}
-          {shaders && !shaders.games.length && <PanelSectionRow><div className={staticClasses.Text}>No shader caches.</div></PanelSectionRow>}
-          {shaders?.games.map((g) => <PanelSectionRow key={g.appid}>
-            <DropdownItem layout="below" label={`${g.name} · ${mb(g.shared + g.amd + g.nvidia)}`} disabled={busy || shaders.game_running}
-              description={`Shared ${mb(g.shared)} · handheld ${mb(g.amd)} · eGPU ${mb(g.nvidia)}`} selectedOption="keep"
-              rgOptions={[{ data: "keep", label: "Keep" }, { data: "amd", label: "Delete handheld (AMD)" }, { data: "nvidia", label: "Delete eGPU (NVIDIA)" },
-                { data: "shared", label: "Delete shared" }, { data: "all", label: "Delete all for this game" }]}
-              onChange={(o) => { if (o.data === "keep") return; showModal(<ConfirmModal strTitle={`Delete shaders: ${g.name}`} strDescription={`${o.label}. Steam builds them again at the next start.`}
-                onOK={() => run(async () => { const r = await deleteShaders(g.appid, o.data); setShaders(await getShaders()); return r; })} />); }} />
-          </PanelSectionRow>)}
+          {shaderRows()}
         </PanelSection>
       )}
       {tab === "presets" && gk && (
         <PanelSection title="Game settings per GPU">
           <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("setup")}>Back to setup</ButtonItem></PanelSectionRow>
-          <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Pick a game's settings file (graphics or video settings, often in its Proton prefix under compatdata). Never pick save files. At each switch the file is saved for the GPU you leave and the copy for the GPU you use is put back; the first time there is no copy, so the file stays as it is.</div></PanelSectionRow>
-          {gk.presets.map((x) => <PanelSectionRow key={x.appid + x.path}><ButtonItem layout="below" disabled={busy} description={x.path}
-            onClick={() => run(async () => { const r = await removePreset(x.appid, x.path); setGk(await getGpuKeep()); return r; })}>{x.name}: remove</ButtonItem></PanelSectionRow>)}
-          <PanelSectionRow><ButtonItem layout="below" disabled={busy} onClick={async () => { try { const f = await openFilePicker(FileSelectionType.FILE, gk.start, true, true);
-            run(async () => { const r = await addPreset(f.realpath || f.path); setGk(await getGpuKeep()); return r; }); } catch { /* picker closed */ } }}>Add a settings file</ButtonItem></PanelSectionRow>
+          {presetRows()}
         </PanelSection>
       )}
       {tab === "setup" && nv?.available && (
@@ -1353,10 +1599,7 @@ function Content() {
         </PanelSection>
       )}
       {tab === "nvidia" && nv?.available && (() => {
-        const cur = nvEdit ?? nv.settings ?? {};
-        // every pick saves at once: a pick waiting for Apply was lost when the menu closed
-        const saveNv = (n: Record<string, string | number>) => { setNvEdit(n); run(async () => { const r = await setNvidia(n); if (r.ok) { setNv(await getNvidia()); setNvEdit(null);
-          return { ok: true, message: "Saved: games get it at their next launch (a running game keeps its settings until restarted)." }; } return r; }); };
+        const cur = nvCur;
         return (<PanelSection title="NVIDIA settings (experimental)">
           <PanelSectionRow><ButtonItem layout="below" onClick={() => setTab("setup")}>Back to setup</ButtonItem></PanelSectionRow>
           {gs?.running && (() => { const st = Object.values(gs.settings ?? {}), on = st.filter((x) => x.state === "active").length, set = st.filter((x) => x.state !== "default").length;
@@ -1367,14 +1610,7 @@ function Content() {
             selectedOption={cur[r.key] ?? r.opts[0][0]} rgOptions={r.opts.map(([d, l]) => ({ data: d, label: l }))}
             onChange={(o) => { if (keepFocus) ui(`nvidia pick ${r.key} = ${o.data}`); saveNv({ ...cur, [r.key]: o.data }); }} />
             {gs?.running && <GameState st={gs.settings?.[r.key]} />}</PanelSectionRow>)}
-          {cur.low_latency === "ultra" && pr && !pr.ready && <>
-            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>Ultra needs Proton 10, GE-Proton 10 or Proton Experimental (installed now: {pr.tools.map((t) => t.name).join(", ") || "none found"}). {pr.install?.message ?? ""}</div></PanelSectionRow>
-            <PanelSectionRow><ButtonItem layout="below" disabled={lock || pr.install?.state === "running"} onClick={() => run(async () => { const r = await installProton(); setTimeout(async () => setPr(await getProton()), 3000); return r; })}>
-              {pr.install?.state === "running" ? "Installing GE-Proton…" : "Install latest GE-Proton"}</ButtonItem></PanelSectionRow></>}
-          {cur.low_latency === "ultra" && pr?.ready && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Ultra: pick {pr.tools.filter((t) => t.ok).map((t) => t.name).join(" or ")} for the game (Properties &gt; Compatibility), or for every game in Steam Settings &gt; Compatibility. {pr.install?.state === "done" ? pr.install.message : ""}</div></PanelSectionRow>}
-          {(() => { const once = s?.game_mode && nv.loader !== "loaded" && !!nv.enabled;   // the loader is not in this Game Mode yet: one restart
-            return once && <PanelSectionRow><ButtonItem layout="below" disabled={lock || gameUp} onClick={() => run(() => applyNvidia())}>
-              {gameUp ? "Exit the game (one-time restart)" : nvb ? "Apply (one-time Steam restart)" : "Apply (one-time Game Mode restart)"}</ButtonItem></PanelSectionRow>; })()}
+          {nvExtraRows()}
           {msg && <PanelSectionRow><div style={{ fontSize: "12px" }}>{msg}</div></PanelSectionRow>}
           {gameUp && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>A game is running: it keeps its settings until you start it again. For an instant change use System settings (live) below.</div></PanelSectionRow>}
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{nv.loader === "loaded" ? "Changes apply the next time a game starts; no restart." : nvb ? "First time only: Steam restarts once so it starts with the settings loader. After that, changes apply at the next game launch." : "First time only: Game Mode restarts once so Steam starts with the settings loader. After that, changes apply at the next game launch."}</div></PanelSectionRow>
@@ -1383,71 +1619,16 @@ function Content() {
           {!!nv.games?.length && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{nv.games.length} game(s) ship their own dxvk.conf; it is read after these settings, so its options win: {nv.games.map((g) => g.game + (g.overridden.length ? ` (own ${g.overridden.join(", ")})` : "")).join(" · ")}</div></PanelSectionRow>}
           <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={async () => setLab(lab ? null : await getNvLab())}>{lab ? "▾" : "▸"} Advanced Tinkering (lab)</ButtonItem></PanelSectionRow>
           {lab && <>
-            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Experiments, off by default, separate from the settings above (those always win). Games only; no driver, Proton or game file is changed. Turning this off removes every experiment.</div></PanelSectionRow>
-            {lab.report.map((l, i) => <PanelSectionRow key={"r" + i}><div style={{ fontSize: "12px" }}>• {l}</div></PanelSectionRow>)}
-            <PanelSectionRow><ToggleField label="Advanced Tinkering" checked={lab.master} disabled={lock} onChange={(v) => run(async () => { const r = await setNvLab("master", v); setLab(await getNvLab()); return r; })} /></PanelSectionRow>
-            {lab.master && <PanelSectionRow><ToggleField label="Per game (optional)" description="Off: the switches below apply to every game. On: pick a game and give it switches of its own, on top of the all-games ones."
-              checked={labScope !== "" || perGame} onChange={(v) => { setPerGame(v); if (!v) setLabScope(""); }} /></PanelSectionRow>}
-            {lab.master && (perGame || labScope !== "") && <PanelSectionRow><DropdownItem label="Apply to" disabled={lock} selectedOption={labScope}
-              rgOptions={[{ data: "", label: "All games" }, ...(lab.games ?? []).map(([id, name]) => ({ data: id, label: name + (lab.per_game?.[id]?.length ? " •" : "") }))]}
-              onChange={(o) => setLabScope(String(o.data))} /></PanelSectionRow>}
-            {lab.master && lab.labs.map((x) => { const on = labScope ? !!lab.per_game?.[labScope]?.includes(x.key) : x.on;
-              return <PanelSectionRow key={x.key}><ToggleField label={x.label + " · needs testing"} checked={on} disabled={lock || (!!x.why_not && !on)}
-              description={(x.why_not ? `Not on this setup: ${x.why_not}. ` : "") + x.desc + (labScope ? " This game only, added to the all-games ones." : "") + " Applies at the next game launch."}
-              onChange={(v) => run(async () => { const r = labScope ? await nvLabCmd(["game", labScope, x.key, v ? "on" : "off"]) : await setNvLab(x.key, v); setLab(await getNvLab()); return { ok: r.ok, message: r.message ?? "" }; })} /></PanelSectionRow>; })}
+          {labRows()}
             {lab.master && <>
-              <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600 }}>Screens (read only)</div></PanelSectionRow>
-              {(lab.displays ?? []).map((d, i) => <PanelSectionRow key={"d" + i}><div style={{ fontSize: "12px" }}>{d}</div></PanelSectionRow>)}
+          {labScreenRows()}
               {!xg && <>
-                <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600 }}>Undervolt (experimental)</div></PanelSectionRow>
-                <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>A positive core offset with a lower top clock: the GPU reaches the same clock at a lower voltage, so less power and heat for the same FPS. Start small (+60 MHz, top clock about 150 MHz under its maximum), record a game in Performance Lab before and after, and raise step by step; a game that crashes or shows artefacts means one step back. Not kept: a restart, Safe Detach or "Reset clocks" (Power controls) clears it.</div></PanelSectionRow>
-                <PanelSectionRow><SliderField label="Core clock offset (MHz)" value={off} min={0} max={300} step={15} showValue onChange={setOff} /></PanelSectionRow>
-                {clkMax > 0 && <PanelSectionRow><SliderField label="Top GPU clock (MHz)" value={clkNow} min={Math.max(clkMin, clkMax - 900)} max={clkMax} step={15} showValue onChange={setClk} /></PanelSectionRow>}
-                <PanelSectionRow><ButtonItem layout="below" disabled={lock || clkMax <= 0} onClick={() => run(async () => {
-                  const a = await setCoreOffset(off); if (!a.ok) return a;
-                  const b = await setClockLimit(clkNow); return { ok: b.ok, message: b.ok ? `Undervolt: core +${off} MHz, top clock ${clkNow} MHz (until restart or Reset clocks)` : b.message };
-                })}>Apply undervolt</ButtonItem></PanelSectionRow>
-                <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => { setOff(0); setClk(null); run(resetClocks); }}>Undo (reset clocks)</ButtonItem></PanelSectionRow>
-                {clkMax <= 0 && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.7 }}>Needs the eGPU attached (its top clock is read from the driver).</div></PanelSectionRow>}
+          {undervoltRows()}
               </>}
-              <PanelSectionRow><div style={{ fontSize: "13px", fontWeight: 600 }}>Performance Lab</div></PanelSectionRow>
-              <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Records the next game you start for 60 s with MangoHud's log (no overlay): average FPS, 1% low, frame time, GPU load, clock, power, temperature. Change one thing, record again, compare.</div></PanelSectionRow>
-              <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await nvLabCmd(["perf", lab.perf?.armed ? "cancel" : "arm"]); setLab(await getNvLab()); return { ok: r.ok, message: r.message ?? "" }; })}>
-                {lab.perf?.armed ? "Cancel the recording" : "Record the next game (60 s, from 90 s after it starts)"}</ButtonItem></PanelSectionRow>
-              {(lab.perf?.runs ?? []).map((x, i) => <PanelSectionRow key={"p" + i}><div style={{ fontSize: "12px" }}><b>{x.game}</b> · {x.when}<br />
-                {x.fps} FPS avg · 1% low {x.low1} · 99% frame time {x.p99_ms} ms{x.gpu_load != null ? ` · GPU ${x.gpu_load}% ${x.clock ?? "?"} MHz ${x.power ?? "?"} W ${x.temp ?? "?"} °C` : ""}
-                {(x.findings ?? []).map((f, j) => <div key={j} style={{ marginTop: "4px" }}><span style={{ color: f.level === "problem" ? "#ff8a65" : f.level === "limit" ? "#f0b429" : "#81c784" }}>{f.level === "problem" ? "⚠" : f.level === "limit" ? "◆" : "✓"} {f.text}</span>{f.hint ? <div style={{ opacity: 0.7 }}>{f.hint}</div> : null}</div>)}
-                {x.measured === false && <div style={{ opacity: 0.6 }}>(recorded before the GPU sampler: frame times only)</div>}</div></PanelSectionRow>)}
-              {!!lab.perf?.runs?.length && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await nvLabCmd(["perf", "clear"]); setLab(await getNvLab()); return { ok: r.ok, message: r.message ?? "" }; })}>Delete the recordings</ButtonItem></PanelSectionRow>}
+          {perfRows()}
               <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={async () => { if (drv) setDrv(null); else await loadDrv(); }}>{drv ? "▾" : "▸"} Driver Lab</ButtonItem></PanelSectionRow>
               {drv && <>
-                <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Carries EGPU Buddy's driver patches (made for {drv.baseline || "?"}) over to a newer NVIDIA release with no AI and no person: each patch applies exactly, or is merged, or is placed by a pre-written rule for what it means; anything else is flagged, never guessed. Then a check of the code that runs when the eGPU is removed{drv.can_build ? ", optionally a build against this kernel" : ""}. Nothing is installed. A = ready to try, B = needs a review by hand, C = blocked.</div></PanelSectionRow>
-                <PanelSectionRow><ButtonItem layout="below" disabled={lock || drv.proof_state === "running"} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "proof"]); setTimeout(loadDrv, 15000); return { ok: r.ok, message: r.message ?? "" }; })}>{drv.proof_state === "running" ? "Replaying the last driver update…" : "Replay the last driver update (proof)"}</ButtonItem></PanelSectionRow>
-                {drv.proof && <PanelSectionRow><div style={{ fontSize: "12px" }}>{drv.proof.error ? `Proof failed: ${drv.proof.error}` : <>
-                  <b>{drv.proof.from} → {drv.proof.to}: {drv.proof.automatic} of {drv.proof.total} steps without a person</b>{drv.proof.same_code_as_hand_port ? "; the result is the same code as the hand-made port." : `; differs from the hand-made port in ${drv.proof.differences?.length ?? "?"} files.`}
-                  <div style={{ opacity: 0.75 }}>{drvMethods(drv.proof.patches)}</div></>}</div></PanelSectionRow>}
-                <PanelSectionRow><ToggleField label="Check new NVIDIA releases by itself" description="Daily: every new release is carried over, checked and built as above; the result is kept here, in the support report and as the beta in Setup &amp; updates. Never installs." checked={!!drv.watch} disabled={lock}
-                  onChange={(v) => run(async () => { const r = await nvLabCmd(["driver", "watch", v ? "on" : "off"]); await loadDrv(); return { ok: r.ok, message: r.message ?? "" }; })} /></PanelSectionRow>
-                {!!drv.history?.length && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{drv.history.slice(-5).reverse().map((h, i) => <div key={i}>{new Date(h.t * 1000).toLocaleDateString()} · {h.version}: class {h.class} ({h.by === "watch" ? "by itself" : "checked"})</div>)}</div></PanelSectionRow>}
-                {drv.error && <PanelSectionRow><div style={{ fontSize: "12px" }}>Could not list NVIDIA releases: {drv.error}</div></PanelSectionRow>}
-                {!drv.error && !drv.versions?.length && <PanelSectionRow><div style={{ fontSize: "12px" }}>No NVIDIA release newer than {drv.baseline} yet.</div></PanelSectionRow>}
-                {!!drv.versions?.length && <>
-                  <PanelSectionRow><DropdownItem label="NVIDIA release" rgOptions={drv.versions.map((v) => ({ data: v, label: v }))} selectedOption={drvPick || drv.versions[0]} onChange={(o) => setDrvPick(String(o.data))} /></PanelSectionRow>
-                  <PanelSectionRow><ButtonItem layout="below" disabled={lock || drv.state === "running"} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "check", drvPick || drv.versions![0]]); setTimeout(loadDrv, 2000); return { ok: r.ok, message: r.message ?? "" }; })}>Check (about 50 MB download)</ButtonItem></PanelSectionRow>
-                  {drv.can_build && <PanelSectionRow><ButtonItem layout="below" disabled={lock || drv.state === "running"} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "check", drvPick || drv.versions![0], "--build"]); setTimeout(loadDrv, 2000); return { ok: r.ok, message: r.message ?? "" }; })}>Check and build (a few minutes, busy CPU)</ButtonItem></PanelSectionRow>}
-                </>}
-                {drv.state === "running" && <PanelSectionRow><div style={{ fontSize: "12px" }}>Checking {drv.version}: {drv.step}… <ButtonItem layout="below" onClick={loadDrv}>Refresh</ButtonItem></div></PanelSectionRow>}
-                {drv.state === "done" && drv.report && <PanelSectionRow><div style={{ fontSize: "12px" }}><b>{drv.version}: class {drv.report.class}</b> · {drv.report.summary}
-                  <div style={{ opacity: 0.75 }}>{drvMethods(drv.report.patches)}</div>
-                  {drv.report.patches.filter((x) => x.why?.length).map((x, i) => <div key={"w" + i} style={{ opacity: 0.8 }}>{x.patch.slice(0, 3)}: {x.why!.join("; ")}</div>)}
-                  {drv.report.audit.map((x, i) => <div key={i} style={{ opacity: 0.8 }}>{x.file}: {x.new.length} new, {x.gone.length} gone</div>)}</div></PanelSectionRow>}
-                {drv.state === "done" && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await nvLabCmd(["driver", "discard"]); await loadDrv(); return { ok: r.ok, message: r.message ?? "" }; })}>Clear the Driver Lab</ButtonItem></PanelSectionRow>}
-                {drv.can_build && <>
-                  <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Driver trial: the driver in use rebuilt with any lab patches (none yet = an identical rebuild, a rehearsal of the whole path), installed with the same Safe Detach, attach, health check and automatic return as a driver switch. About 10-20 minutes; the eGPU is detached meanwhile. It is never recorded as the driver to use: a reinstall brings the normal build.</div></PanelSectionRow>
-                  <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => showModal(<ConfirmModal strTitle="Start a Driver Lab trial?" strDescription="Safe Detach, rebuild of the driver in use (10-20 minutes), attach and health check. If the eGPU does not come up, the normal build is put back by itself, also after a restart. Close any game first."
-                    strOKButtonText="Start the trial" bDestructiveWarning onOK={() => run(() => driverLabTrial(true))} />)}>Start a driver trial</ButtonItem></PanelSectionRow>
-                  <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(() => driverLabTrial(false))}>Return to the normal driver build</ButtonItem></PanelSectionRow>
-                </>}
+          {driverLabRows()}
               </>}
               <PanelSectionRow><div style={{ fontSize: "11px", opacity: 0.6 }}>Planned, not in this version: {lab.planned.join(" · ")}.</div></PanelSectionRow>
             </>}
@@ -1458,18 +1639,11 @@ function Content() {
       {tab === "nvidia" && sui?.available && (
         <PanelSection title="Steam menu">
           <PanelSectionRow><ToggleField label={nvb ? "Big Art mode menu fix (NVIDIA)" : "Big Art mode menu fix (NVIDIA eGPU)"} description={`Off by default. On ${nvb ? "an NVIDIA GPU" : "the NVIDIA eGPU"} Steam's interface compositor cannot start, so in Big Art mode the main menu slides in over a black bar. On: ${appName()} supplies what it is missing, on the NVIDIA GPU; no Steam file is changed. Applies when ${nvb ? "Steam restarts" : "Game Mode restarts"}.${sui.enabled && sui.route ? (sui.active ? " Active now." : " Not active yet: restart Game Mode.") : ""}${sui.gpu_webviews === false ? (sui.enabled ? " Steam's GPU drawing for its interface is off (Steam turns it off after its interface crashes): turned back on at the next Game Mode start." : " Steam's GPU drawing for its interface is off: turning the fix on also turns it back on.") : ""}`}
-            checked={!!sui.enabled} onChange={(v) => run(async () => { const r = await setSteamUi(v); setSui(await getSteamUi()); if (r.ok && r.restart) { const g = await restartGamemode(); return { ok: true, message: `${r.message} ${g.message}` }; } return r; })} /></PanelSectionRow>
+            checked={!!sui.enabled} onChange={setBigArt} /></PanelSectionRow>
         </PanelSection>
       )}
       {tab === "amd" && amd?.available && (() => {
-        const cur = amdEdit ?? amd.settings ?? {};
-        // every pick saves at once: a pick waiting for Apply was lost when the menu closed
-        const saveAmd = (n: Record<string, string | number>) => { setAmdEdit(n); run(async () => { const r = await setAmd(n); if (r.ok) { setAmdEdit(null); setAmdS(await getAmd()); } return r; }); };
-        const once = amd.game_mode && amd.loader !== "loaded" && !!amd.enabled;   // saved, but Steam started without the loader
-        const c = amd.card ?? {};
-        const caps = c.cap_min != null && c.cap_max != null && c.cap_max > c.cap_min
-          ? Array.from(new Set([...Array.from({ length: 11 }, (_, i) => Math.round((c.cap_min! + (c.cap_max! - c.cap_min!) * i / 10) / 5) * 5), c.cap_default ?? c.cap_max!, c.cap ?? c.cap_max!]))
-            .filter((w) => w >= c.cap_min! && w <= c.cap_max!).sort((a, b) => a - b) : [];
+        const cur = amdCur, c = amdCard, caps = amdCaps;
         return (<PanelSection title="Adrenaline Settings (experimental)">
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>Global settings for every game that renders on the AMD eGPU{c.name ? ` (${c.name})` : ""}. Games on the handheld's own GPU never get them; a setting on its default changes nothing.</div></PanelSectionRow>
           {ags?.running && (() => { const st = Object.values(ags.settings ?? {}), on = st.filter((x) => x.state === "active").length, set = st.filter((x) => x.state !== "default").length;
@@ -1479,20 +1653,7 @@ function Content() {
             selectedOption={cur[r.key] ?? r.opts[0][0]} rgOptions={r.opts.filter(([d]) => d !== "al2" || amd.al2 || cur[r.key] === "al2").map(([d, l]) => ({ data: d, label: l }))}
             onChange={(o) => saveAmd({ ...cur, [r.key]: o.data })} />
             {ags?.running && <GameState st={ags.settings?.[r.key]} />}</PanelSectionRow>)}
-          {(cur.afmf ?? "off") !== "off" && !amd.afmf?.installed && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await amdAfmf(true); setAmdS(await getAmd()); return r; })}>
-            Install Fluid Motion Frames (afmf-linux {amd.afmf?.version})</ButtonItem></PanelSectionRow>}
-          {amd.afmf?.lsfg && (cur.afmf ?? "off") !== "off" && <PanelSectionRow><div style={{ fontSize: "12px", color: "#ffb36b" }}>lsfg-vk is installed: it is kept out of games while Fluid Motion Frames is on (the two hang together).</div></PanelSectionRow>}
-          {String(cur.fsr4 ?? "").startsWith("4.1.2") && !amd.fsr4_412?.installed && <>
-            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>{amd.fsr4_412?.state === "running" ? amd.fsr4_412.message : `FSR 4.1.2 comes inside AMD's Windows driver package: about 1 GB is downloaded from AMD once, the FSR file is kept (85 MB) and the rest deleted.${amd.fsr4_412?.state === "failed" ? ` ${amd.fsr4_412.message}` : ""}`}</div></PanelSectionRow>
-            {amd.fsr4_412?.state !== "running" && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await amdFsr4(true); setAmdS(await getAmd()); return r; })}>Download FSR 4.1.2</ButtonItem></PanelSectionRow>}</>}
-          {amd.fsr4_412?.installed && !String(cur.fsr4 ?? "").startsWith("4.1.2") && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await amdFsr4(false); setAmdS(await getAmd()); return r; })}>Remove FSR 4.1.2 (frees 85 MB)</ButtonItem></PanelSectionRow>}
-          {cur.fsr4 === "latest" && pr && !pr.tools.some((t) => /GE-Proton/i.test(t.name)) && <>
-            <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>FSR 4 upgrade needs GE-Proton (none installed). {pr.install?.message ?? ""}</div></PanelSectionRow>
-            <PanelSectionRow><ButtonItem layout="below" disabled={lock || pr.install?.state === "running"} onClick={() => run(async () => { const r = await installProton(); setTimeout(async () => setPr(await getProton()), 3000); return r; })}>
-              {pr.install?.state === "running" ? "Installing GE-Proton…" : "Install latest GE-Proton"}</ButtonItem></PanelSectionRow></>}
-          {cur.fsr4 === "latest" && pr?.tools.some((t) => /GE-Proton/i.test(t.name)) && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>FSR 4: pick {pr.tools.filter((t) => /GE-Proton/i.test(t.name)).map((t) => t.name).slice(-1)[0]} for the game (Properties &gt; Compatibility). {pr.install?.state === "done" ? pr.install.message : ""}</div></PanelSectionRow>}
-          {once && <PanelSectionRow><ButtonItem layout="below" disabled={lock || !!amd.game} onClick={() => run(() => applyAmd())}>
-            {amd.game ? "Exit the game (one-time restart)" : "Apply (one-time Game Mode restart)"}</ButtonItem></PanelSectionRow>}
+          {amdExtraRows()}
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{amd.loader === "loaded" ? "Changes apply the next time a game starts; no restart." : "First time only: Game Mode restarts once so Steam starts with the settings loader. After that, changes apply at the next game launch."}</div></PanelSectionRow>
           <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => saveAmd({ ...(amd.defaults ?? {}) })}>Restore defaults</ButtonItem></PanelSectionRow>
           {amd.afmf?.ours && (cur.afmf ?? "off") === "off" && <PanelSectionRow><ButtonItem layout="below" disabled={lock} onClick={() => run(async () => { const r = await amdAfmf(false); setAmdS(await getAmd()); return r; })}>Remove Fluid Motion Frames</ButtonItem></PanelSectionRow>}
@@ -1521,9 +1682,7 @@ function Content() {
           <PanelSectionRow><ToggleField label="Allow tearing" description="System setting · instant. Vertical sync off for the whole screen." checked={!!live.tearing}
             onChange={(v) => run(async () => { const r = await setLive("tearing", v ? 1 : 0); setLive_(await getLive()); return r; })} /></PanelSectionRow>
           <PanelSectionRow><ToggleField label="Variable refresh rate" description="System setting · instant, on screens that support it (testing on NVIDIA). Turning it on asks to keep it; without an answer it switches back in 15 s." checked={!!live.vrr}
-            onChange={(v) => run(async () => { const was = live.vrr ?? 0; const r = await setLive("vrr", v ? 1 : 0); setLive_(await getLive());
-              if (r.ok && v) showModal(<KeepVrr onDone={async (kept) => { if (kept) await confirmLive(); else await setLive("vrr", was); setLive_(await getLive()); setMsg(kept ? "Variable refresh rate kept." : "Variable refresh rate switched back."); }} />);
-              return r; })} /></PanelSectionRow>
+            onChange={setVrr} /></PanelSectionRow>
           <PanelSectionRow><SliderField label="Upscaling sharpness" description="System setting · instant, with Steam's FSR or NIS scaling filter (0 = sharpest)." value={live.sharpness ?? 2} min={0} max={20} step={1}
             onChange={(v) => run(async () => { const r = await setLive("sharpness", v); setLive_(await getLive()); return r; })} /></PanelSectionRow>
         </PanelSection>
@@ -1540,29 +1699,7 @@ function Content() {
       {tab === "setup" && (
         <PanelSection title="Extras (testing)">
           <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>All off by default.</div></PanelSectionRow>
-          {mm?.available && (() => { const others = mm.plugins.filter((p) => !p.disabled).length;
-            return <>
-              <PanelSectionRow><ToggleField label="Mod Maniac diagnostic help" checked={mm.on} disabled={busy}
-                description={mm.on ? `On: ${mm.disabled_by_us.length} other plugin(s) are switched off for testing. Turn off to bring exactly those back.` : "For heavily modded setups: switches every other Decky plugin off for a clean test and lists what to try for the mods and Proton builds found. Nothing is uninstalled."}
-                onChange={(v) => showModal(<ConfirmModal strTitle={v ? "Switch the other plugins off?" : "Switch the plugins back on?"}
-                  strDescription={v ? `${others} other Decky plugin(s) are switched off (Decky's own "disable", nothing is removed) and Decky restarts: this menu closes for a few seconds. Plugins you had off already stay off. Turning this off brings back exactly the ones it switched off.` : `${mm.disabled_by_us.length} plugin(s) come back and Decky restarts: this menu closes for a few seconds.`}
-                  strOKButtonText={v ? "Switch them off" : "Switch them on"} onOK={() => run(async () => { const r = await setModManiac(v); return r; })} />)} /></PanelSectionRow>
-              {/* a nod to tester SilverplayerX, whose 18 plugins and 25 tweaks started this page: counts what is installed, changes nothing */}
-              <PanelSectionRow><ToggleField label="Silver Player rank" checked={!!mm.silver}
-                description="Just for fun, named after the tester who brought 18 plugins and 25 tweaks to one bug hunt. Counts every mod found and gives this setup a rank. Changes nothing."
-                onChange={async (v) => { await setAddon("silver", v); setMm(await getModManiac()); }} /></PanelSectionRow>
-              {mm.silver && <PanelSectionRow><div style={{ fontSize: "12px", padding: "8px 10px", borderRadius: "6px", background: "rgba(192,192,192,0.12)", border: "1px solid rgba(192,192,192,0.35)" }}>
-                <div style={{ fontWeight: 700, fontSize: "14px", color: mm.rank === "Silver Player" ? "#d8dde3" : undefined }}>{mm.rank === "Silver Player" ? "\u{1F948} " : ""}{mm.rank} · {mm.count} mods</div>
-                <div style={{ opacity: 0.8 }}>{mm.parts?.plugins ?? 0} plugins · {mm.parts?.proton ?? 0} Proton builds · {mm.parts?.launch ?? 0} launch commands · {mm.parts?.system ?? 0} system changes</div>
-                <div style={{ opacity: 0.7, marginTop: "2px" }}>{mm.rank === "Silver Player" ? "Top rank (16 or more). Respect. Also: a lot of suspects when something breaks." : mm.rank === "Mod Maniac" ? "6 to 15 mods. Silver Player starts at 16." : mm.rank === "Tinkerer" ? "1 to 5 mods. Mod Maniac starts at 6." : "Nothing but EGPU Buddy. Easy to diagnose."}</div>
-              </div></PanelSectionRow>}
-              {mm.on && <>
-                <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.85 }}>Test now: does the problem still happen with the plugins off? Then send a support report (Details). Plugins switched off: {mm.disabled_by_us.join(", ") || "none"}.</div></PanelSectionRow>
-                {mm.advice.map((a, i) => <PanelSectionRow key={i}><div style={{ fontSize: "12px" }}>
-                  <div style={{ fontWeight: 600, color: a.level === "test" ? "#f0b429" : undefined }}>{a.title}</div>
-                  <div style={{ opacity: 0.8 }}>{a.detail}</div></div></PanelSectionRow>)}
-              </>}
-            </>; })()}
+          {modRows()}
           {!nvb && <PanelSectionRow><ToggleField label="USB4 link speed" description="Adds a USB4 row to the Details tab and warns about a slow cable or port." checked={!!ad?.usb4} onChange={(v) => run(async () => { const r = await setAddon("usb4", v); await refresh(); return r; })} /></PanelSectionRow>}
           <PanelSectionRow><ToggleField label="Handheld screen as touchpad" description={`Off by default. While the handheld screen is off because another screen is in use (XR glasses, a monitor or a TV, with or without an eGPU), the whole touchscreen works as a touchpad: pointer, tap to click (two fingers: right click), two-finger scroll, three-finger drag or double tap to drag. Game Mode and the desktop. Desktop only: four fingers up or down show the window previews, a long swipe left or right switches desktop, five fingers spread out show the desktop and pinched in bring the windows back.${tpad?.active ? " Active now." : ""}`} checked={!!tpad?.enabled} onChange={(v) => run(async () => { const r = await setTouchpad(v); setTpad(await getTouchpad()); return r; })} /></PanelSectionRow>
           {tpad?.enabled && <>
@@ -1587,33 +1724,8 @@ function Content() {
             <PanelSectionRow><ToggleField label="Keep the TV off during Steam Link and Moonlight streams" description={"Off by default. A Home press sent from Steam Link or Moonlight wakes the TV like a press on the device. While a stream runs, Valve's CEC service is paused, so nothing turns the TV on; it comes back when the stream ends."} checked={!!trm?.stream_no_wake} onChange={(v) => run(async () => { const r = await setTvOption("stream_no_wake", v); setTrm(await getTvRemote()); return r; })} /></PanelSectionRow>
           </>)}
           {trm?.cec_here && trm?.cec_hint && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>{`Your TV: ${trm.cec_hint}. Without it the TV answers but ignores TV on, input and volume over CEC.`}</div></PanelSectionRow>}
-          {(trm?.nv_cec?.nvidia && !nvb) && <PanelSectionRow><ToggleField label="NVIDIA CEC (DisplayPort adapter)" description={`Off by default. Lets the NVIDIA card carry HDMI-CEC through a CEC-capable DisplayPort-to-HDMI adapter (EGPU Buddy's patched driver), so "TV remote (CEC)" works on NVIDIA too. Takes effect the next time the eGPU is plugged in.${trm?.nv_cec?.loaded ? " Active now." : ""}${trm?.nv_cec?.rebuild === "running" ? " Driver rebuild running…" : trm?.nv_cec?.rebuild === "done" ? " Driver rebuilt with CEC." : trm?.nv_cec?.rebuild === "failed" ? " The driver rebuild failed: see /var/log/egpu-driver-rebuild.log." : ""}`} checked={!!trm?.nv_cec?.on} onChange={(v) => run(async () => {
-            const r = await setTvOption("nvidia_dp_cec", v); setTrm(await getTvRemote());
-            // a driver built before the CEC patch: offer to build it again now (the patch is in every build from now on)
-            if (v && !trm?.nv_cec?.supported && trm?.nv_cec?.rebuild !== "running") {
-              showModal(<ConfirmModal strTitle="Rebuild the NVIDIA driver with CEC?" strDescription="Your patched NVIDIA driver was built before CEC support was added. EGPU Buddy can build it again now with CEC (10-20 minutes, keep the charger in; games keep running on the current driver). The new driver is used the next time the eGPU is plugged in, or after a restart." strOKButtonText="Rebuild now" strCancelButtonText="Later"
-                onOK={() => run(async () => { const x = await rebuildDriver(); setTrm(await getTvRemote()); return x; })} />);
-            }
-            return r; })} /></PanelSectionRow>}
-          {vram?.available && (() => {
-            // chosen vs built vs running: the choice changes nothing until the driver is rebuilt, and a loaded module never changes
-            const want = vram.on, built = vram.built === "applied", rb = vram.rebuild;
-            const st = rb === "running" ? "Driver rebuild running…"
-              : rb === "failed" ? "The driver rebuild failed: see /var/log/egpu-driver-rebuild.log."
-              : vram.built.startsWith("skipped") ? `Not applied: ${vram.built.replace(/^skipped: /, "")}.`
-              : want && built ? (vram.active ? "Active now." : "Built into the installed driver: used the next time the eGPU is plugged in, or after a restart.")
-              : want ? "Pending: rebuild the driver to apply it."
-              : built ? (vram.active ? "Turned off, still in the running driver: rebuild the driver to remove it." : "Turned off: rebuild the driver to remove it.")
-              : "";
-            return <>
-              <PanelSectionRow><ToggleField label="Test patch for vram" checked={want} disabled={busy || rb === "running"}
-                description={`Off by default. Experimental memory-mapping stability fix for the NVIDIA driver (NVIDIA's open pull request #1542, not merged by NVIDIA yet): when the driver fails to add a memory mapping, it no longer damages its own table, which can freeze the screen or crash when a game exits. Meant for testing VRAM tools such as xmem; it is not a performance boost and does not change how memory is used. Needs a driver rebuild (10-20 minutes).${st ? " " + st : ""}`}
-                onChange={(v) => run(async () => { const r = await setVramPatch(v); setVram(await getVramPatch()); return r; })} /></PanelSectionRow>
-              {want !== built && rb !== "running" && !vram.built.startsWith("skipped") && <PanelSectionRow><ButtonItem layout="below" disabled={busy || !vram.version_ok}
-                onClick={() => showModal(<ConfirmModal strTitle="Rebuild the NVIDIA driver?" strDescription={`The NVIDIA driver ${vram.driver} is built again on this device ${want ? "with" : "without"} the test patch for vram (10-20 minutes, keep the charger in; games keep running on the current driver). The new driver is used the next time the eGPU is plugged in, or after a restart.`}
-                  strOKButtonText="Rebuild now" strCancelButtonText="Later" onOK={() => run(async () => { const x = await rebuildDriver(); setVram(await getVramPatch()); return x; })} />)}>
-                {vram.version_ok ? "Rebuild the NVIDIA driver" : `Update the driver to ${vram.driver} first`}</ButtonItem></PanelSectionRow>}
-            </>; })()}
+          {(trm?.nv_cec?.nvidia && !nvb) && <PanelSectionRow><ToggleField label="NVIDIA CEC (DisplayPort adapter)" description={`Off by default. Lets the NVIDIA card carry HDMI-CEC through a CEC-capable DisplayPort-to-HDMI adapter (EGPU Buddy's patched driver), so "TV remote (CEC)" works on NVIDIA too. Takes effect the next time the eGPU is plugged in.${trm?.nv_cec?.loaded ? " Active now." : ""}${trm?.nv_cec?.rebuild === "running" ? " Driver rebuild running…" : trm?.nv_cec?.rebuild === "done" ? " Driver rebuilt with CEC." : trm?.nv_cec?.rebuild === "failed" ? " The driver rebuild failed: see /var/log/egpu-driver-rebuild.log." : ""}`} checked={!!trm?.nv_cec?.on} onChange={setNvCec} /></PanelSectionRow>}
+          {vramRows()}
         </PanelSection>
       )}
       {tab === "tv" && (
@@ -1633,6 +1745,351 @@ function Content() {
   );
 }
 
+// ---- The new look (owner, 2027-01-01): the basics in the side panel, everything else on full pages --------------------
+// One menu page per subject on Decky's own route, with Steam's settings menu (SidebarNavigation); long tools open as a page
+// of their own, so B goes back a step. Controls are Steam's own, for the controller. Without a full page (Decky's route hook
+// or Steam's menu missing after a Steam update) the same pages open inside the side panel. Settings: "ui_style".
+type UiStyle = { style: "new" | "classic"; ask: boolean };
+const getUiStyle = callable<[], UiStyle>("get_ui_style");
+const saveUiStyle = callable<[string], Result>("set_ui_style");
+const look: { v: "" | "new" | "classic"; subs: Set<() => void> } = { v: "", subs: new Set() };
+const showLook = (v: "new" | "classic") => { look.v = v; look.subs.forEach((f) => f()); };
+const setLook = async (v: "new" | "classic") => { const r = await saveUiStyle(v).catch((e) => ({ ok: false, message: `${e}` } as Result));
+  if (r.ok) showLook(v); else toaster.toast({ title: appName(), body: r.message }); return r; };
+const PAGE = "/egpu-buddy", MORE = "/egpu-buddy-more";
+let fullPages = false;   // set when the plugin loads
+type PageId = "overview" | "screens" | "graphics" | "handheld" | "settings";
+type PartId = PageId | "power" | "games" | "updates";   // pieces of the pages
+type MoreId = "tv" | "lab" | "help" | "shaders" | "presets" | "experiments" | "undervolt" | "perf" | "driver";
+const PAGE_NEEDS: Record<PageId | MoreId, Need[]> = { overview: ["details", "card"], screens: ["live"], graphics: ["gfx", "card", "gk"], handheld: ["gk", "awake"], settings: [],
+  tv: [], lab: ["lab", "vram"], help: ["mm"], shaders: ["shaders"], presets: ["gk"], experiments: ["lab"], undervolt: [], perf: ["lab"], driver: ["drv"] };
+const MORE_TITLE: Record<MoreId, string> = { tv: "TV settings", lab: "Lab", help: "Help and support report", shaders: "Shader caches", presets: "Settings files", experiments: "Game experiments", undervolt: "Undervolt", perf: "Performance Lab", driver: "Driver Lab" };
+type Open = (id: PageId | MoreId) => void;
+const openFull: Open = (id) => { Navigation.CloseSideMenus(); Navigation.Navigate(id in MORE_TITLE ? `${MORE}/${id}` : `${PAGE}/${id}`); };
+
+const SMALL = { fontSize: "13px", opacity: 0.8 };
+const Sec = ({ title, children }: { title?: string; children?: ReactNode }) => (
+  <DialogControlsSection>{title && <DialogControlsSectionHeader>{title}</DialogControlsSectionHeader>}{children}</DialogControlsSection>);
+const Btn = ({ children, onClick, disabled }: { children: ReactNode; onClick: () => void; disabled?: boolean }) => (
+  <DialogButton style={{ width: "auto", minWidth: 0, padding: "8px 16px", fontSize: "14px", whiteSpace: "nowrap" }} disabled={disabled} onClick={onClick}>{children}</DialogButton>);
+// a row with one or more buttons: left / right moves between them
+const Act = ({ label, desc, children }: { label: ReactNode; desc?: ReactNode; children?: ReactNode }) => (
+  <Field label={label} description={desc} childrenContainerWidth="max"><Focusable flow-children="row" style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>{children}</Focusable></Field>);
+const Go = ({ label, desc, note, onClick }: { label: string; desc?: string; note?: string; onClick: () => void }) => <Act label={label} desc={desc}><Btn onClick={onClick}>{note ? `${note}  ›` : "Open  ›"}</Btn></Act>;
+// text that can be longer than the screen: the controller can stop on it, so the page scrolls to it
+const Log = ({ text }: { text: string }) => <Focusable onActivate={() => {}} style={{ fontSize: "12px", whiteSpace: "pre-wrap", opacity: 0.85, padding: "8px" }}>{text}</Focusable>;
+const Stats = ({ items }: { items: [string, string][] }) => (<div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "8px", margin: "8px 0" }}>
+  {items.filter(([, v]) => v).map(([k, v]) => <div key={k} style={{ background: "rgba(255,255,255,0.05)", borderRadius: "4px", padding: "8px 12px" }}>
+    <div style={{ fontSize: "12px", opacity: 0.65 }}>{k}</div><div style={{ fontSize: "17px" }}>{v}</div></div>)}</div>);
+const mhz = (x?: string) => (x || "?").replace(/mhz/i, " MHz");
+const FPS = [0, 30, 40, 45, 60, 72, 90, 120, 144].map((f) => ({ data: f, label: f ? `${f} FPS` : "Off" }));
+
+const attachedNow = (c: Buddy) => !!(c.s?.game_mode && (c.s.on_egpu || c.s.egpu_handheld));
+// always shown: without the eGPU in use, the handheld is marked and the eGPU's screens seen last stay visible, greyed out
+type Seen = Pick<Status, "displays" | "handheld_displays">;
+const SEEN = "egpu-buddy-screens";
+const seenScreens = (s: Status): Seen => { try {
+  if (s.present && s.displays.length) { localStorage.setItem(SEEN, JSON.stringify({ displays: s.displays, handheld_displays: [] })); return s; }
+  const v = JSON.parse(localStorage.getItem(SEEN) ?? ""); if (Array.isArray(v.displays)) return v; } catch { /* nothing seen yet */ } return { displays: [], handheld_displays: [] }; };
+// one card per screen Game Mode can use, with what the earlier look showed (picture, exact model, mode, settings button),
+// the one in use marked. Side panel: one below the other. Full page: three beside each other
+const Tiles = ({ c, small }: { c: Buddy; small?: boolean }) => {
+  const { s, su } = c; if (!s || c.nvb) return null;
+  const live = attachedNow(c), from = live ? s : { ...s, ...seenScreens(s) }, now = live ? s.output.split(",")[0] : "eDP-1", all = screenTargets(from, live ? c.tvWakes : true), n = small ? 1 : 3, rows = [];
+  for (let i = 0; i < all.length; i += n) rows.push(all.slice(i, i + n));
+  const mode = (d?: string) => (d ?? "").replace(/(\d+)x(\d+)/, "$1 × $2");
+  return (<>{rows.map((r, i) => <Focusable key={i} flow-children="row" style={{ display: "flex", gap: "8px", margin: "8px 0" }}>
+    {r.map((t) => { const on = t.name === now, photo = (t as any).photo, hh = t.name === "eDP-1", d = [...from.displays, ...(from.handheld_displays ?? [])].find((x) => x.name === t.name) as Partial<Status["displays"][0]> | undefined;
+      const info = mode(hh ? s.panel?.replace(/^eDP-\d+ · /, "") : d?.detail);
+      const note = on ? "In use now" : !live ? "Needs the eGPU" : hh ? "Games still run on the eGPU" : d?.state === "off" ? "Off: choosing it turns it on" : d?.state === "standby" ? "Asleep" : d?.state === "other-input" ? "On another input" : t.xr ? "XR glasses · games run on the eGPU" : "";
+      return (<Focusable key={t.name} flow-children="row" style={{ position: "relative", flex: 1, minWidth: 0 }}>
+        <DialogButton disabled={!on && (c.gameUp || !live)} onClick={() => { if (!on) c.askScreen(t); }}
+          style={{ width: "100%", height: "100%", minWidth: 0, padding: "10px 8px", border: `2px solid ${on ? "#1a9fff" : "transparent"}`, textAlign: "center", whiteSpace: "normal" }}>
+          <div style={{ minHeight: small ? "45px" : `${90 / (hh ? 1.15 : 1.6)}px`, display: "flex", alignItems: "center", justifyContent: "center", zoom: small || hh ? 1.15 : 1.6 }}>{photo ? <Pic {...photo} width={96} minH={40} /> : <span dangerouslySetInnerHTML={{ __html: t.icon }} />}</div>
+          <div style={{ fontSize: "14px", lineHeight: 1.3, marginTop: "4px" }}>{hh ? HH_NAME || "Handheld screen" : t.label}</div>
+          {info && <div style={{ fontSize: small ? "12px" : "11px", lineHeight: 1.35, opacity: 0.85 }}>{info}</div>}
+          {note && <div style={{ fontSize: "11px", lineHeight: 1.35, opacity: on ? 1 : 0.65, color: on ? "#59bf40" : undefined }}>{note}</div>}
+        </DialogButton>
+        {live && !hh && su?.installed_vendor !== "amd" && c.gear(t.name, t.label, { position: "absolute", top: "6px", right: "6px" })}</Focusable>); })}</Focusable>)}
+    {!live && <div style={{ fontSize: "12px", opacity: 0.8, marginBottom: "8px" }}>{s.present ? "Attach the eGPU to play on another screen." : "Connect the eGPU to play on another screen."}</div>}</>);
+};
+// attached: Safe Detach. Plugged in but not in use: both, as either can be wanted. Not plugged in: Attach
+const AttachOrDetach = ({ c }: { c: Buddy }) => { const { s } = c, can = !!s?.game_mode && !c.gameUp, used = !!(s?.present && (s.on_egpu || s.egpu_handheld)), B = { flex: 1, minWidth: 0 };
+  return (<Focusable flow-children="row" style={{ display: "flex", gap: "8px" }}>
+    {!used && <DialogButton style={B} disabled={!can} onClick={c.askAttach}>Attach eGPU</DialogButton>}
+    {s?.present && <DialogButton style={B} disabled={!can} onClick={c.askDetach}>Safe Detach</DialogButton>}</Focusable>); };
+const headline = (c: Buddy) => { const { s, tel, amdCard: a } = c; if (!s) return { on: false, line: "Loading…", sub: "" };
+  const name = gpuName(tel["name"]) || a.name || s.dock || "";
+  const on = c.nvb ? !!s.driver_loaded : s.present && (s.on_egpu || !!s.egpu_handheld);
+  return { on, line: c.nvb ? name || "NVIDIA GPU" : stateLine(s), sub: [c.nvb ? "" : name, tel["temperature.gpu"] ? `${tel["temperature.gpu"]} °C` : "", Number(tel["power.draw"]) ? `${Math.round(Number(tel["power.draw"]))} W` : ""].filter(Boolean).join(" · ") }; };
+const Head = ({ c }: { c: Buddy }) => { const h = headline(c); return (<div style={{ padding: "8px 12px", background: "rgba(255,255,255,0.05)", borderRadius: "4px" }}>
+  <div style={{ fontSize: "15px" }}><span style={{ color: h.on ? "#59bf40" : "#8b929a" }}>{"\u25CF"}</span> {h.line}</div>{h.sub && <div style={{ fontSize: "12px", opacity: 0.7 }}>{h.sub}</div>}</div>); };
+const LookSwitch = () => <ToggleField label="New look" description="Off: the earlier single side panel. Nothing else changes." checked={look.v !== "classic"}
+  onChange={async (v) => { const r = await setLook(v ? "new" : "classic"); if (r.ok && !v) toaster.toast({ title: appName(), body: "The earlier look is back. The switch is in Setup & updates." }); }} />;
+
+const LiveRows = ({ c, short }: { c: Buddy; short?: boolean }) => { const { live } = c; if (!live?.available) return null;
+  return (<><DropdownItem label="Frame limit" selectedOption={live.fps ?? 0} rgOptions={FPS} onChange={(o) => c.setLiveNow("fps", o.data)} />
+    <ToggleField label="Variable refresh rate" description={short ? undefined : "Asks to keep it; without an answer it switches back in 15 seconds"} checked={!!live.vrr} onChange={c.setVrr} />
+    {!short && <><ToggleField label="Allow tearing" description="Vertical sync off for the whole screen" checked={!!live.tearing} onChange={(v) => c.setLiveNow("tearing", v ? 1 : 0)} />
+      <SliderField label="Upscaling sharpness" description="With Steam's FSR or NIS scaling filter. 0 is sharpest" value={live.sharpness ?? 2} min={0} max={20} step={1} showValue onChange={(v) => c.setLiveNow("sharpness", v)} /></>}</>); };
+const AwakeRow = ({ c, short }: { c: Buddy; short?: boolean }) => { const { awake } = c; if (!awake) return null;
+  return <ToggleField label="Keep awake" disabled={!awake.egpu && !awake.enabled} checked={awake.enabled}
+    description={short ? undefined : `While the eGPU is plugged in, the device never goes to sleep by itself. The Sleep button still works.${awake.enabled && !awake.egpu ? " Paused: no eGPU plugged in." : ""}`} onChange={c.setAwakeNow} />; };
+const TvRemoteRow = ({ c }: { c: Buddy }) => { const { trm } = c, gpu = c.nvb ? "GPU" : "eGPU";
+  return !trm?.routes.length ? null : (<><Focusable flow-children="row" style={{ display: "flex", gap: "8px", margin: "8px 0" }}>
+        {([["Volume −", "down"], ["Volume +", "up"], ["Mute", "mute"], ["TV on", "on"], ["TV off", "off"], [`Use ${gpu}`, "input"]] as const).map(([l, k]) => <DialogButton key={k} style={{ flex: 1, minWidth: 0, padding: "10px 4px", fontSize: "14px" }} onClick={() => c.run(() => tvKey(k))}>{l}</DialogButton>)}</Focusable>
+        <div style={SMALL}>{trm.routes.includes("cec") ? "Through the cable (CEC)." : "Over the network (paired LG TV)."}</div></>); };
+const tvOpt = (c: Buddy, key: string) => (v: boolean) => c.run(async () => { const r = await setTvOption(key, v); c.setTrm(await getTvRemote()); return r; });
+const keepOpt = (c: Buddy, key: string) => (v: boolean) => c.run(async () => { const r = await setGpuKeep(key, v); const g = await getGpuKeep(); c.setGk(g); await tabPrefs(g); return r; });
+const padOpt = (c: Buddy, key: string, on: string, off: string) => (v: boolean) => c.run(async () => { const r = await setTouchpadOption(key, v ? on : off); c.setTpad(await getTouchpad()); return r; });
+
+// one line per NVIDIA / AMD setting; the classic look keeps the longer texts
+const SHORT: Record<string, string> = { low_latency: "Fewer frames waiting (DirectX 9-12). Ultra: DirectX 11 games, needs a recent Proton", power: "Instant. Holds the GPU clock up while a game runs", vsync: "Tearing in Game Mode also needs Allow tearing",
+  fps_limit: "DirectX 9-12 games. Steam's own limit works too; the lower one wins", aniso: "", sharpen: "Vulkan and OpenGL games", shader_cache: "Larger means less stutter in big games", gl_threaded: "OpenGL games only",
+  anti_lag: "DirectX 9-11. Anti-Lag 2: games that have it built in", fsr4: "Games with FSR 3.1 get FSR 4 instead", afmf: "Doubles the frames shown. Best with 60 or more real FPS; adds a little latency", afmf_search: "High follows fast motion better, at a little more GPU cost" };
+const GameBanner = ({ g, amd }: { g: GameNv | null; amd?: boolean }) => { if (!g?.running) return null;
+  const st = Object.values(g.settings ?? {}), on = st.filter((x) => x.state === "active").length, set = st.filter((x) => x.state !== "default").length;
+  return <div style={{ fontSize: "13px", padding: "8px 12px", marginBottom: "8px", borderRadius: "4px", background: amd ? "#57301a" : "#1a3a57", border: `1px solid ${amd ? "#ff6a1a" : "#1a9fff"}` }}>
+    <b>Running: {g.game}</b> · {set ? `${on} of ${set} changed setting${set > 1 ? "s" : ""} active` : "every setting is on its default"}. A change applies the next time the game starts.</div>; };
+
+const PARTS: Record<PartId, (c: Buddy, open: Open) => ReactNode> = {
+  overview: (c) => { const { s, tel, su, amdCard: a, ad, usb4 } = c; const W = (k: string) => Math.round(Number(tel[k]));
+    return (<>
+      <Sec><Head c={c} />{!c.nvb && <div style={{ marginTop: "8px" }}><AttachOrDetach c={c} /></div>}{c.gmRow()}
+        {c.gameUp && !c.nvb && <div style={{ ...SMALL, color: "#f0b429", marginTop: "6px" }}>A game is running. Exit it first to switch screens, attach or detach the eGPU.</div>}</Sec>
+      {!c.nvb && <Sec title="Play on"><Tiles c={c} /></Sec>}
+      {s?.present && <Sec title="Right now"><Stats items={[["GPU load", tel["utilization.gpu"] ? `${tel["utilization.gpu"]} %` : ""], ["Temperature", tel["temperature.gpu"] || a.temp ? `${tel["temperature.gpu"] || a.temp} °C` : ""],
+        ["Power", tel["power.draw"] ? `${W("power.draw")}${Number.isFinite(W("power.limit")) ? ` / ${W("power.limit")}` : ""} W` : a.power ? `${a.power} W` : ""],
+        ["Video memory", tel["memory.used"] ? `${(Number(tel["memory.used"]) / 1024).toFixed(1)} / ${Math.round(Number(tel["memory.total"]) / 1024)} GB` : ""],
+        ["Core / memory clock", tel["clocks.gr"] ? `${tel["clocks.gr"]} / ${tel["clocks.mem"]} MHz` : a.sclk ? `${mhz(a.sclk)} / ${mhz(a.mclk)}` : ""], ["Fan", Number.isFinite(Number(tel["fan.speed"] || NaN)) ? `${tel["fan.speed"]} %` : ""],
+        ["PCIe", s.link.speed ? `${s.link.speed} x${s.link.width}` : ""], ["USB4 link", !c.nvb && ad?.usb4 && usb4.total !== undefined ? `${usb4.total} Gb/s${usb4.slow ? " (slow)" : ""}` : ""]]} />
+        {!c.nvb && ad?.usb4 && usb4.slow && <div style={{ ...SMALL, color: "#e3a33b" }}>The USB4 link is slow: check the cable or port.</div>}</Sec>}
+      {s && <Sec title="Details">
+        {s.dock && <Field label="Dock" focusable>{s.dock}</Field>}
+        {s.present && <Field label="Driver" focusable>{su?.installed_vendor === "amd" ? (s.driver_loaded ? "loaded" : "not loaded") : s.driver_loaded ? `NVIDIA ${tel["driver_version"] ?? ""}` : "not loaded"}</Field>}
+        {(c.scr ?? []).map((x) => <Field key={x.connector} focusable label={x.name || x.connector}>{[screenState[x.state], x.connector.startsWith("HDMI") ? "HDMI" : x.connector.startsWith("DP") ? "DisplayPort" : x.connector].filter(Boolean).join(" · ")}</Field>)}
+        <Field label="Sound goes to" focusable>{audioName(s.audio_sink, s.bdf).replace(/^eGPU/, c.nvb ? "GPU" : "eGPU") || "?"}</Field>
+        {!c.nvb && !!s.resets?.count && <Field label="Resets" focusable description={<>This device was reset by its hardware {s.resets.count === 1 ? "once" : `${s.resets.count} times`} while the eGPU was connected (last: {s.resets.last}). Always use Safe Detach before unplugging.</>} />}
+        {c.scr?.some((x) => x.ddc) && <Act label="A screen stays dark" desc="Wakes a connected screen that shows no picture"><Btn onClick={() => c.run(async () => { const r = await wakeScreens(); getScreens().then(c.setScr).catch(() => {}); return r; })}>Wake screens</Btn></Act>}</Sec>}</>); },
+  screens: (c, open) => { const { s, su, gr, sui, live } = c, t = s && !c.nvb && s.present && s.game_mode ? screenTargets(s, c.tvWakes) : [];
+    return (<>
+      {!c.nvb && <Sec title="Play on"><Tiles c={c} /></Sec>}
+      {(!!t.length || gr) && <Sec title="Resolution">
+        {gr && <ToggleField label="Best resolution and refresh rate on every screen" description="Games also start at the size of the screen. Games you set yourself are left alone" checked={gr.enabled} onChange={c.setBestRes} />}
+        {!!t.length && <div style={{ ...SMALL, marginTop: "8px" }}>XR glasses on the handheld's USB-C show your eGPU games, without an adapter on the eGPU.</div>}</Sec>}
+      {live?.available && <Sec title="Picture: instant, also in a running game"><LiveRows c={c} /></Sec>}
+      {sui?.available && su?.installed_vendor !== "amd" && <Sec title="Steam menu"><ToggleField label="Big Art menu fix" description="Removes the black bar beside the main menu on an NVIDIA GPU. Restarts Game Mode" checked={!!sui.enabled} onChange={c.setBigArt} /></Sec>}
+      <Sec title="TV"><TvRemoteRow c={c} /><Go label="TV settings" desc="Turn the TV on and off with the device, volume, pairing" onClick={() => open("tv")} /></Sec>
+      {!t.length && !live?.available && <div style={SMALL}>More picture options show here while the {c.nvb ? "GPU" : "eGPU"} is attached in Game Mode.</div>}</>); },
+  graphics: (c) => { const { su, nv, amd, ags, gs } = c;
+    if (!su) return null;
+    if (!su.installed_version) return <div style={SMALL}>Graphics settings show here after the installation (see Settings).</div>;
+    if (su.installed_vendor === "amd") return !amd?.available ? <div style={SMALL}>{amd ? "Not installed yet: update EGPU Buddy (Settings)." : "Loading…"}</div> : (<>
+      <GameBanner g={ags} amd /><Sec>{AMD_ROWS.filter((r) => r.key !== "afmf_search" || (c.amdCur.afmf ?? "off") !== "off").map((r) => <div key={r.key}><DropdownItem label={r.label} description={SHORT[r.key] || undefined}
+        selectedOption={c.amdCur[r.key] ?? r.opts[0][0]} rgOptions={r.opts.filter(([d]) => d !== "al2" || amd.al2 || c.amdCur[r.key] === "al2").map(([d, l]) => ({ data: d, label: l }))} onChange={(o) => c.saveAmd({ ...c.amdCur, [r.key]: o.data })} />
+        {ags?.running && <GameState st={ags.settings?.[r.key]} />}</div>)}</Sec>
+      {c.amdExtraRows()}
+      <Sec><Act label="All settings" desc="Saved at once, used at the next game start. Only games on the AMD eGPU get them"><Btn onClick={() => c.saveAmd({ ...(amd.defaults ?? {}) })}>Restore defaults</Btn>
+        {amd.enabled && <Btn onClick={() => c.run(async () => { const r = await amdOff(); c.setAmdEdit(null); c.setAmdS(await getAmd()); return r; })}>Turn off completely</Btn>}</Act>
+        {amd.afmf?.ours && (c.amdCur.afmf ?? "off") === "off" && <Act label="Fluid Motion Frames" desc="Installed, not in use"><Btn onClick={() => c.run(async () => { const r = await amdAfmf(false); c.setAmdS(await getAmd()); return r; })}>Remove</Btn></Act>}
+        <div style={{ ...SMALL, marginTop: "8px" }}>Experimental. A game's own launch options and dxvk.conf always win.</div></Sec></>);
+    return !nv?.available ? <div style={SMALL}>{nv ? "Not installed yet: see Settings." : "Loading…"}</div> : (<>
+      <GameBanner g={gs} /><Sec>{NV_ROWS.map((r) => <div key={r.key}><DropdownItem label={r.label} description={SHORT[r.key] || undefined} selectedOption={c.nvCur[r.key] ?? r.opts[0][0]} rgOptions={r.opts.map(([d, l]) => ({ data: d, label: l }))}
+        onChange={(o) => c.saveNv({ ...c.nvCur, [r.key]: o.data })} />{gs?.running && <GameState st={gs.settings?.[r.key]} />}</div>)}</Sec>
+      {c.nvExtraRows()}
+      <Sec><Act label="All settings" desc={`Saved at once, used at the next game start.${c.nvb ? "" : " Only games on the eGPU get them"}`}><Btn onClick={() => c.saveNv({ ...(nv.defaults ?? {}) })}>Restore defaults</Btn>
+        {nv.enabled && <Btn onClick={() => c.run(async () => { const r = await nvidiaOff(); c.setNv(await getNvidia()); c.setNvEdit(null); return r; })}>Turn off completely</Btn>}</Act>
+        {!!nv.games?.length && <div style={{ ...SMALL, marginTop: "8px" }}>{nv.games.length} game(s) ship their own dxvk.conf, which wins: {nv.games.map((g) => g.game + (g.overridden.length ? ` (own ${g.overridden.join(", ")})` : "")).join(" · ")}</div>}
+        <div style={{ ...SMALL, marginTop: "8px" }}>Experimental. A game's own launch options and dxvk.conf always win.</div></Sec></>); },
+  power: (c) => { const { s, su, tel, amd, amdCard: a } = c, isAmd = su?.installed_vendor === "amd";
+    return (<>
+      {isAmd ? <Sec title="Power and clocks">
+        {c.amdCaps.length > 1 && <DropdownItem label="Power limit" description={`Instant, ${a.cap_min}-${a.cap_max} W. Back to ${a.cap_default ?? "?"} W when the card is unplugged or the device restarts`} selectedOption={a.cap}
+          rgOptions={c.amdCaps.map((w) => ({ data: w, label: `${w} W${w === a.cap_default ? " (default)" : ""}` }))} onChange={(o) => c.run(async () => { const r = await setAmdCap(o.data); c.setAmdS(await getAmd()); return r; })} />}
+        {a.name ? <><Field label="Smart Access Memory" focusable>{(a.bar_mb ?? 0) > 256 ? `On · ${Math.round((a.bar_mb ?? 0) / 1024)} GB window` : `Off · ${a.bar_mb ?? "?"} MB window`}</Field>
+          <Field label="Clock / memory" focusable>{mhz(a.sclk)} / {mhz(a.mclk)}</Field><Field label="Temperature · power" focusable>{a.temp ?? "?"} °C · {a.power ?? "?"} W</Field></>
+          : <div style={SMALL}>{amd ? "No AMD eGPU attached: its power limit and readings show here when it is." : "Loading…"}</div>}</Sec>
+      : c.controlsOk && c.plOk && !c.xg ? <Sec title="Power and clocks">
+        <Stats items={[["Power", tel["power.draw"] ? `${Math.round(Number(tel["power.draw"]))} W` : ""], ["Temperature", tel["temperature.gpu"] ? `${tel["temperature.gpu"]} °C` : ""], ["Core clock", tel["clocks.gr"] ? `${tel["clocks.gr"]} MHz` : ""], ["Fan", Number.isFinite(Number(tel["fan.speed"] || NaN)) ? `${tel["fan.speed"]} %` : ""]]} />
+        <SliderField label="Power limit (W)" description="Less power means less heat and noise" value={c.plNow} min={c.plMin} max={c.plMax} step={5} showValue onChange={c.setPl} />
+        <SliderField label="Core clock offset (MHz)" value={c.off} min={-300} max={300} step={15} showValue onChange={c.setOff} />
+        <Act label="Changes" desc="Nothing changes until you press Apply"><Btn onClick={() => c.run(async () => { const x = await setPowerLimit(c.plNow); if (!x.ok) return x; const y = await setCoreOffset(c.off); return y.ok ? { ok: true, message: `${x.message} ${y.message}` } : y; })}>Apply</Btn>
+          <Btn onClick={() => { c.setOff(0); c.setPl(null); c.setClk(null); c.run(resetClocks); }}>Reset clocks</Btn></Act></Sec>
+      : s?.present ? <>{c.xg && s.driver_loaded && <PanelSection title="XG Mobile">{c.xgRows()}</PanelSection>}{c.powerRows()}</>
+      : <div style={SMALL}>Power and clock controls show here while the {c.nvb ? "GPU is in use" : "eGPU is attached"}.</div>}</>); },
+  games: (c, open) => { const { gk } = c; return !gk?.available || c.nvb ? null : (<Sec title="eGPU and handheld kept apart">
+    <ToggleField label="Keep each GPU's shaders" description="Stops Steam from preparing them again after every switch. From the next Game Mode start. Still being tested" checked={gk.shader_keep} onChange={keepOpt(c, "shader_keep")} />
+    <Go label="Shader caches" desc="See the size per game and delete what you don't need" onClick={() => open("shaders")} />
+    <ToggleField label="Different game settings per GPU" description="For example High on the eGPU and Low on the handheld. Still being tested" checked={gk.game_presets_on} onChange={keepOpt(c, "game_presets_on")} />
+    {gk.game_presets_on && <Go label="Settings files" desc="The files that are swapped at each switch" note={`${gk.presets.length} file${gk.presets.length === 1 ? "" : "s"}`} onClick={() => open("presets")} />}</Sec>); },
+  handheld: (c) => { const { tpad, lpad, gk } = c; return (<>
+    {c.awake && <Sec title="Sleep"><AwakeRow c={c} /></Sec>}
+    <Sec title="Touchpad">
+      <ToggleField label="Handheld screen as touchpad" description={`While you use another screen, the dark handheld screen moves the pointer.${tpad?.active ? " Active now." : ""}`} checked={!!tpad?.enabled} onChange={(v) => c.run(async () => { const r = await setTouchpad(v); c.setTpad(await getTouchpad()); return r; })} />
+      {tpad?.enabled && <>
+        <SliderField label="Speed" value={tpad.speed ?? 2} min={0.5} max={4} step={0.25} showValue editableValue={false} onChange={(v) => { c.setTpad({ ...tpad, speed: v }); clearTimeout(tpSpeedT); tpSpeedT = setTimeout(() => setTouchpadOption("speed", v.toFixed(2)), 600); }} />
+        <ToggleField label="Invert scroll direction" checked={!!tpad.invert} onChange={padOpt(c, "invert", "on", "off")} />
+        <ToggleField label="Three-finger drag" description="Off: double tap to drag instead" checked={tpad.three !== false} onChange={padOpt(c, "drag", "three", "tap")} />
+        <ToggleField label="Keep the screen on for touch" description="For touchscreens that stop working while their screen is off: shows a dark picture instead" checked={!!tpad.keep_screen} onChange={padOpt(c, "keepscreen", "on", "off")} /></>}
+      {lpad?.available && <ToggleField label="Legion Go 2 controller touchpad in Game Mode" description="Moves the pointer, with tap to click" checked={!!lpad.enabled} onChange={(v) => c.run(async () => { const r = await setLegionPad(v); c.setLpad(await getLegionPad()); return r; })} />}</Sec>
+    {!c.nvb && gk?.available && <Sec title="Quick Access menu">
+      <ToggleField label="EGPU Buddy has its own icon" description="It also stays in Decky's list" checked={gk.qam_tab} onChange={keepOpt(c, "qam_tab")} />
+      {gk.qam_tab && <ToggleField label="Only while an eGPU is attached" checked={gk.qam_tab_egpu_only} onChange={keepOpt(c, "qam_tab_egpu_only")} />}</Sec>}</>); },
+  updates: (c) => { const { su, up, tr, vers, s } = c, wait = !!su?.busy, drvWait = !!tr?.running || wait || c.gameUp || !s?.game_mode;
+    return (<>
+      <Sec title={appName()}>
+        <Field label="Installed" focusable>{su?.installed_version || "not installed"}{up ? (up.available ? ` · ${up.available} available` : up.checked ? " · up to date" : "") : ""}</Field>
+        <ToggleField label="Automatic updates" description="Installs new versions by itself when no game is running" checked={!!up?.auto_update} onChange={(v) => c.run(() => setAutoUpdate(v))} />
+        <Act label="Check for updates" desc={up?.last_error || undefined}><Btn disabled={wait} onClick={() => c.run(() => checkUpdate(false))}>Check now</Btn><Btn onClick={() => showModal(<NotesModal />)}>{up?.available ? "What's new" : "Release notes"}</Btn></Act>
+        {su?.installed_version && !vers && <Act label="Install another version" desc="One of the last five"><Btn disabled={wait} onClick={() => { getVersions().then(c.setVers).catch(() => {}); }}>Choose</Btn></Act>}
+        {vers && !vers.versions.length && <Field label="Install another version" focusable>No other versions yet</Field>}
+        {vers && !!vers.versions.length && <DropdownItem label="Install another version" description="Replaces the system files and the plugin; the NVIDIA driver is not changed" disabled={wait} selectedOption="" rgOptions={[{ data: "", label: "Choose a version" }, ...vers.versions.map((v) => ({ data: v, label: v }))]}
+          onChange={(o) => { const v = String(o.data); if (v) showModal(<ConfirmModal strTitle={`Install ${v}?`} strDescription={`EGPU Buddy ${v} replaces ${vers.installed}: system files and plugin. The NVIDIA driver is not changed. Takes a minute or two; the plugin reloads.`} strOKButtonText="Install" strCancelButtonText="Cancel" onOK={() => c.run(() => installVersion(v))} />); }} />}
+        {su?.slow_build && <div style={{ ...SMALL, marginTop: "8px" }}>After a SteamOS update EGPU Buddy carries its Game Mode fixes over by itself (about 10-15 minutes after the next start).</div>}</Sec>
+      {tr?.available && <Sec title="NVIDIA driver">
+        <Field label="Running now" description={`Main driver: ${tr.main}`} focusable>{tr.installed || "not installed"}</Field>
+        {(tr.current !== "main" || tr.main_update) && <Act label="Main driver" desc="Built on this device, 10-20 minutes. The current one comes back by itself if it fails"><Btn disabled={drvWait} onClick={c.askMain}>Switch to {tr.main}</Btn></Act>}
+        {tr.beta_ready && tr.current !== "beta" ? <Act label="Beta driver" desc="NVIDIA's newest with EGPU Buddy's patches. Not tested by EGPU Buddy yet"><Btn disabled={drvWait} onClick={c.askBeta}>Try {tr.beta_ready}</Btn></Act>
+          : <Field label="Beta driver" description={tr.current === "beta" ? "In use now" : tr.beta ? `NVIDIA ${tr.beta} was found; ${tr.beta_class === "A" ? "it is being prepared" : tr.beta_class === "B" ? "it needs a review by hand" : "the patches do not carry over yet"}` : tr.watch ? "NVIDIA is checked for a newer driver every day" : "Driver Lab (below, under Lab) can check for a newer driver every day"} focusable>{tr.beta_now || tr.beta || "None"}</Field>}
+        {tr.current === "main" && !!tr.back && /^620\./.test(tr.back) && tr.back !== tr.main && <Act label="Previous driver" desc="Put back without a download, a few minutes"><Btn disabled={!!tr.running || c.gameUp || !s?.game_mode} onClick={c.askBack}>Return to {tr.back}</Btn></Act>}
+        {tr.log && <Act label="Driver log"><Btn onClick={() => c.setLogOpen(c.logOpen === "trial" ? "" : "trial")}>{c.logOpen === "trial" ? "Hide" : "Show"}</Btn></Act>}
+        {tr.log && c.logOpen === "trial" && <Log text={tr.log} />}</Sec>}</>); },
+  settings: (c, open) => { const { su } = c, wait = !!su?.busy, inst = !!su?.installed_version, amdInst = su?.installed_vendor === "amd";
+    const wrong = inst && !c.nvb && (amdInst ? su?.egpu_on_bus === "nvidia" : su?.egpu_on_bus === "amd" || su?.egpu_on_bus === "intel");
+    return (<>
+      {PARTS.updates(c, open)}
+      <Sec title="Installation">
+        <Field label={inst ? (c.behind ? "Installed, an update still has to finish" : "Installed") : "Not installed"} focusable
+          description={[inst && !c.nvb ? `Set up for ${amdInst ? "an AMD / Intel" : "an NVIDIA"} eGPU` : c.nvb ? "NV GPU Buddy (experimental): for a built-in NVIDIA card" : "", su?.untested ? `Hardware: ${su.untested.split("\n").join("; ")}` : "", su?.cmdline_missing ? `Startup settings not active: ${su.cmdline_missing}` : ""].filter(Boolean).join(". ")} />
+        {wrong && <div style={{ ...SMALL, color: "#ffb300" }}>The connected eGPU is another brand than this install. Change it below.</div>}
+        {inst ? <>
+          <Act label="Repair or reinstall" desc="Safe to run again. Your settings stay"><Btn disabled={wait} onClick={() => amdInst ? c.installFor("amd") : c.confirmInstall("Reinstall / update", () => installSystem(false))}>Reinstall</Btn></Act>
+          {!c.nvb && <Act label="eGPU brand" desc={amdInst ? "NVIDIA builds its driver (several minutes)" : "AMD / Intel is in beta and removes the NVIDIA driver"}><Btn disabled={wait} onClick={() => c.installFor(amdInst ? "nvidia" : "amd")}>Switch to {amdInst ? "NVIDIA" : "AMD / Intel"}</Btn></Act>}
+        </> : <Act label="Install" desc="Asks which GPU type you use"><Btn disabled={wait || !!su?.unsupported} onClick={c.installClick}>Install</Btn></Act>}
+        {!!su?.kernel_choices?.length && <Act label="Startup settings" desc="What EGPU Buddy adds to the system start"><Btn disabled={wait} onClick={() => showModal(<KernelModal choices={su.kernel_choices!} ok="Apply" />)}>Open  ›</Btn></Act>}
+        {su?.log && <Act label="Install log"><Btn onClick={() => c.setLogOpen(c.logOpen === "setup" ? "" : "setup")}>{c.logOpen === "setup" ? "Hide" : "Show"}</Btn></Act>}
+        {su?.log && c.logOpen === "setup" && <Log text={su.log} />}</Sec>
+      <Sec title="More">
+        <LookSwitch />
+        <Go label="Help and support report" desc="Send a report, find the cause of a problem, release notes" onClick={() => open("help")} />
+        <Go label="Lab" desc="Experiments for the curious. All off until you turn them on" onClick={() => open("lab")} /></Sec>
+      {inst && <Sec title="Remove"><Act label={`Uninstall ${appName()}`} desc="Puts the device back to how it was"><Btn disabled={wait} onClick={c.askUninstall}>Uninstall</Btn></Act></Sec>}</>); },
+};
+const MORES: Record<MoreId, (c: Buddy, open: Open) => ReactNode> = {
+  tv: (c) => { const { tv, trm, nvb } = c, gpu = nvb ? "GPU" : "eGPU", more = !!(trm?.cec_remote || trm?.no_wake_tv || trm?.no_tv_sleep || trm?.stream_no_wake);
+    return (<>
+      <Sec title="Connection">
+        <ToggleField label="TV control over the network" description={`Choosing the TV turns it on and picks the ${gpu}'s input. LG webOS TVs for now`} checked={!!tv?.enabled} onChange={(v) => c.run(() => setTvControl(v))} />
+        {tv?.enabled && <Act label="Paired TV" desc={tv.paired.length ? tv.paired.join(", ") : "None yet. Choose Allow on the TV when it asks"}><Btn onClick={() => { c.setMsg("Choose Allow on the TV's prompt…"); c.run(pairTv); }}>{tv.paired.length ? "Pair again" : "Find and pair"}</Btn></Act>}
+        {(trm?.cec_here || trm?.cec_remote) && <ToggleField label="TV remote through the cable (CEC)" description={trm?.cec_here && trm.cec_hint ? `Your TV: ${trm.cec_hint}` : "Volume, mute and input. Based on cec-mote by xXJSONDeruloXx"} checked={!!trm?.cec_remote} onChange={tvOpt(c, "cec_remote")} />}
+        {trm?.nv_cec?.nvidia && !nvb && <ToggleField label="NVIDIA CEC" description={`Needs a DisplayPort-to-HDMI adapter that supports CEC. Used the next time the eGPU is plugged in.${trm.nv_cec.loaded ? " Active now." : ""}${trm.nv_cec.rebuild === "running" ? " Driver rebuild running…" : trm.nv_cec.rebuild === "failed" ? " The driver rebuild failed: send a support report." : ""}`} checked={!!trm.nv_cec.on} onChange={c.setNvCec} />}</Sec>
+      {(tv?.enabled || trm?.cec_remote || trm?.off_at_poweroff) && <Sec title="Turn the TV off">
+        {(tv?.enabled || trm?.cec_remote) && !nvb && <ToggleField label="At Safe Detach" description="Not on a cable pull" checked={!!trm?.off_at_detach} onChange={tvOpt(c, "off_at_detach")} />}
+        <ToggleField label="When the device powers off" description="Not on a restart" checked={!!trm?.off_at_poweroff} onChange={tvOpt(c, "off_at_poweroff")} /></Sec>}
+      {more && <Sec title="Keep the TV from reacting">
+        <ToggleField label="Don't turn the TV on when the device wakes" checked={!!trm?.no_wake_tv} onChange={tvOpt(c, "no_wake_tv")} />
+        <ToggleField label="Don't let the TV put the device to sleep" checked={!!trm?.no_tv_sleep} onChange={tvOpt(c, "no_tv_sleep")} />
+        <ToggleField label="Keep the TV off during Steam Link and Moonlight" checked={!!trm?.stream_no_wake} onChange={tvOpt(c, "stream_no_wake")} /></Sec>}</>); },
+  lab: (c, open) => { const { lab, ad, su } = c, nvidia = !!su?.installed_version && su.installed_vendor !== "amd", n = lab?.labs.filter((x) => x.on).length ?? 0; return (<>
+    <div style={SMALL}>Experiments. All off until you turn them on.</div>
+    {nvidia && !lab && <div style={SMALL}>Loading…</div>}
+    {nvidia && lab && <Sec title="NVIDIA">
+      <ToggleField label="Advanced Tinkering" description="Allows the experiments below. Off removes every one of them" checked={lab.master} onChange={(v) => c.run(async () => { const r = await setNvLab("master", v); c.setLab(await getNvLab()); return r; })} />
+      {lab.master && <><Go label="Game experiments" desc="For all games or for one game" note={n ? `${n} on` : "None on"} onClick={() => open("experiments")} />
+        {!c.xg && <Go label="Undervolt" desc="The same speed with less power and heat" onClick={() => open("undervolt")} />}
+        <Go label="Performance Lab" desc="Records 60 seconds of a game so you can compare changes" note={lab.perf?.runs?.length ? `${lab.perf.runs.length}` : undefined} onClick={() => open("perf")} />
+        <Go label="Driver Lab" desc="Checks whether EGPU Buddy's patches work with newer drivers" onClick={() => open("driver")} /></>}</Sec>}
+    {nvidia && c.vram?.available && <PanelSection title="Driver test">{c.vramRows()}</PanelSection>}
+    {!c.nvb && <Sec title="Connection"><ToggleField label="USB4 link speed" description="Shows the speed on Overview and warns about a slow cable or port" checked={!!ad?.usb4} onChange={(v) => c.run(() => setAddon("usb4", v))} /></Sec>}</>); },
+  help: (c) => (<><PanelSection title="Support report">{c.reportRows()}</PanelSection>{c.mm?.available && <PanelSection title="Find the cause">{c.modRows()}</PanelSection>}
+    <Sec title="About"><Act label={`${appName()} ${PLUGIN_VERSION}`} desc="Free and open source"><Btn onClick={() => showModal(<NotesModal />)}>Release notes</Btn></Act></Sec></>),
+  shaders: (c) => c.shaderRows(), presets: (c) => c.presetRows() ?? "Loading…", experiments: (c) => c.labRows() ?? "Loading…",
+  undervolt: (c) => c.undervoltRows(), perf: (c) => c.perfRows() ?? "Loading…", driver: (c) => c.driverLabRows() ?? "Reading NVIDIA's release list…",
+};
+// no "separator" and visible: true on every page: Steam leaves out a separator before pages without it, and then the
+// highlight lands one tab below the page that is shown
+const MENU: [PageId, string, IconType][] = [["overview", "Overview", FaHome], ["screens", "Screens & TV", FaDesktop], ["graphics", "Graphics", FaGamepad], ["handheld", "Handheld", FaHandPointer], ["settings", "Settings", FaCog]];
+const PAGES: Record<PageId, (c: Buddy, open: Open) => ReactNode> = { ...PARTS, graphics: (c, open) => <>{PARTS.graphics(c, open)}{PARTS.power(c, open)}{PARTS.games(c, open)}</> };
+const pageTitle = (id: PageId | MoreId, c?: Buddy) => id === "graphics" && c?.su ? (c.su.installed_vendor === "amd" ? "Adrenaline settings" : "NVIDIA settings") : MORE_TITLE[id as MoreId] ?? MENU.find(([x]) => x === id)![1];
+// built from its own live state: only the open page exists, so only what it shows is read
+function PageBody({ id, open, full }: { id: PageId | MoreId; open: Open; full: boolean }) {
+  useLook();   // the "New look" switch redraws
+  const c = useBuddy({ need: PAGE_NEEDS[id], full });
+  const notices = id === "overview" || id === "settings";
+  return (<>{notices && c.noticeRows(id === "settings")}{id in MORES ? MORES[id as MoreId](c, open) : PAGES[id as PageId](c, open)}
+    {notices ? c.resultRows() : c.msg && <div style={{ ...SMALL, margin: "10px 0" }}>{c.msg}</div>}</>);
+}
+const DOT = <span style={{ position: "absolute", top: "-3px", right: "-6px", width: "8px", height: "8px", borderRadius: "50%", background: "#ffa500" }} />;   // an update is waiting
+function FullPage() {
+  const [nvb, setNvb] = useState(APP_NAME.v === "NV GPU Buddy"), [amd, setAmd] = useState<boolean | null>(null), [upd, setUpd] = useState(false);
+  useEffect(() => { getSetup().then((x) => { setNvb(x.track === "nv-gpu-buddy"); if (x.installed_version) setAmd(x.installed_vendor === "amd"); }).catch(() => {}); getUpdate().then((u) => setUpd(!!u.available && vt(u.available) > vt(PLUGIN_VERSION))).catch(() => {}); }, []);
+  const pages = MENU.map(([id, title, Icon]) => ({ visible: true, title: id === "graphics" && amd !== null ? (amd ? "Adrenaline" : "NVIDIA") : id === "handheld" && nvb ? "Device" : title,
+      icon: id === "settings" && upd ? <span style={{ position: "relative" }}><Icon />{DOT}</span> : <Icon />, route: `${PAGE}/${id}`, content: <PageBody key={id} id={id} open={openFull} full /> }));
+  return <SidebarNavigation title={appName()} showTitle pages={pages} />;
+}
+const MorePage = ({ id }: { id: MoreId }) => (<div style={{ marginTop: "40px", height: "calc(100% - 80px)", overflowY: "auto", padding: "16px 24px", boxSizing: "border-box" }}>
+  <div className={staticClasses.Title} style={{ marginBottom: "12px" }}>{MORE_TITLE[id]}</div><Focusable><PageBody id={id} open={openFull} full /></Focusable></div>);
+// Decky keeps these routes until they are removed; anything missing after a Steam or Decky update: pages open in the panel
+const addPages = () => { try { if (!SidebarNavigation) return; routerHook.addRoute(PAGE, () => <FullPage />);
+  (Object.keys(MORE_TITLE) as MoreId[]).forEach((id) => routerHook.addRoute(`${MORE}/${id}`, () => <MorePage id={id} />)); fullPages = true; } catch { fullPages = false; } };
+const dropPages = () => { try { routerHook.removeRoute(PAGE); Object.keys(MORE_TITLE).forEach((id) => routerHook.removeRoute(`${MORE}/${id}`)); } catch { /* never added */ } };
+
+function Panel() {
+  useLook();
+  const [here, setHere] = useState<(PageId | MoreId)[]>([]);   // only without full pages: the page shown in the panel
+  const c = useBuddy({ need: here.length ? [] : ["live", "awake", "card"], full: false }), { s, su, trm } = c, inst = !!su?.installed_version;
+  // Steam opens the menu scrolled to the button used last, which hides the screens: always start at the top
+  const top = useRef<HTMLDivElement>(null), visible = useQuickAccessVisible();
+  useEffect(() => { if (!visible || !s || here.length) return;
+    const up = () => { let e: HTMLElement | null = top.current; while (e && !/auto|scroll/.test(getComputedStyle(e).overflowY)) e = e.parentElement; if (e) e.scrollTop = 0; };
+    const t = [0, 120, 350].map((ms) => setTimeout(up, ms)); return () => t.forEach(clearTimeout); }, [visible, !!s]);
+  const open: Open = (id) => fullPages ? openFull(id) : setHere([...here, id]);
+  if (here.length) { const id = here[here.length - 1]; return (<PanelSection title={pageTitle(id, c)}><PanelSectionRow><ButtonItem layout="below" onClick={() => setHere(here.slice(0, -1))}>Back</ButtonItem></PanelSectionRow><PageBody key={id} id={id} open={open} full={false} /></PanelSection>); }
+  if (!s) return <PanelSection><PanelSectionRow><Head c={c} /></PanelSectionRow></PanelSection>;   // all at once: blocks that arrive later push the panel down, past the screens
+  const upd = !!(c.up?.available && vt(c.up.available) > vt(PLUGIN_VERSION));
+  const links: [PageId, string, IconType][] = [["graphics", su?.installed_vendor === "amd" ? "Adrenaline" : inst ? "NVIDIA" : "Graphics", FaGamepad], ["screens", "Screens & TV", FaDesktop], ["handheld", c.nvb ? "Device" : "Handheld", FaHandPointer], ["settings", "Settings", FaCog]];
+  // overflowAnchor: a block that arrives later must not push the top (the screens) out of view
+  return (<div ref={top} style={{ overflowAnchor: "none" }}>
+    <PanelSection>
+      <PanelSectionRow><Head c={c} /></PanelSectionRow>
+      {c.noticeRows()}
+      {s && !s.game_mode && <PanelSectionRow><div style={{ fontSize: "12px", opacity: 0.8 }}>In Desktop mode use the {appName()} desktop app.</div></PanelSectionRow>}
+      {!c.nvb && c.gameUp && s?.game_mode && <PanelSectionRow><div style={{ fontSize: "12px", color: "#f0b429" }}>Exit the game to switch screens, attach or detach.</div></PanelSectionRow>}
+      {!c.nvb && s?.attach_pending && <PanelSectionRow><div style={{ fontSize: "12px" }}>eGPU plugged in. Close the game, then press Attach.</div></PanelSectionRow>}
+    </PanelSection>
+    {!c.nvb && <PanelSection title="Play on">
+      <Tiles c={c} small />
+      <PanelSectionRow><AttachOrDetach c={c} /></PanelSectionRow>
+      {c.gmRow()}
+    </PanelSection>}
+    {c.resultRows()}
+    {(c.live?.available || c.awake || !!trm?.routes.length) && <PanelSection title="Quick settings">
+      <LiveRows c={c} short /><AwakeRow c={c} short />
+      {!!trm?.routes.length && <PanelSectionRow><div style={{ fontSize: "13px", margin: "6px 0" }}>TV volume</div><Focusable flow-children="row" style={{ display: "flex", gap: "8px" }}>
+        {([["−", "down"], ["+", "up"], ["Mute", "mute"]] as const).map(([l, k]) => <DialogButton key={k} style={{ flex: 1, minWidth: 0, padding: "8px 4px" }} onClick={() => c.run(() => tvKey(k))}>{l}</DialogButton>)}</Focusable></PanelSectionRow>}
+    </PanelSection>}
+    <PanelSection title="More settings">
+      {[0, 2].map((i) => <PanelSectionRow key={i}><Focusable flow-children="row" style={{ display: "flex", gap: "8px", margin: "4px 0" }}>
+        {links.slice(i, i + 2).map(([id, label, Icon]) => <DialogButton key={id} style={{ flex: 1, minWidth: 0, padding: "10px 8px", fontSize: "13px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", whiteSpace: "nowrap" }} onClick={() => open(id)}>
+          <Icon style={{ flex: "0 0 auto" }} />{label}{id === "settings" && upd && <span style={{ width: "8px", height: "8px", borderRadius: "50%", background: "#ffa500" }} />}</DialogButton>)}</Focusable></PanelSectionRow>)}
+      <PanelSectionRow><LookSwitch /></PanelSectionRow>
+    </PanelSection>
+  </div>);
+}
+const useLook = () => { const [, tick] = useState(0); useEffect(() => { const f = () => tick((n) => n + 1); look.subs.add(f); return () => { look.subs.delete(f); }; }, []); return look.v; };
+function Content() { const v = useLook(); return v === "new" ? <Panel /> : v === "classic" ? <Classic /> : null; }
+
+// after the update that brings the new look: asked once, on an existing install, with no game or install running
+let lookAsked = false;
+const maybeOfferLook = async () => {
+  if (lookAsked || suiOpen || trialOpen || Router.MainRunningApp || !(await getUiStyle()).ask) return;
+  lookAsked = suiOpen = true;
+  const done = (v: "new" | "classic") => async () => { suiOpen = false; const r = await setLook(v); if (r.ok && v === "new" && fullPages) openFull("overview"); };
+  showModal(<ConfirmModal strTitle={`Try the new ${appName()} look?`}
+    strDescription="The basics stay in the side panel. Everything else moves to full pages with a menu, so there is much less scrolling. Your settings stay as they are, and you can switch back any time with the New look switch at the bottom of the side panel."
+    strOKButtonText="Try the new look" strCancelButtonText="Keep the current look" onOK={done("new")} onCancel={done("classic")} />);
+};
+
 // the panel's title: "NV GPU Buddy" in that mode (read once when Decky loads the plugin)
 function Title() {
   const [n, setN] = useState(appName());
@@ -1643,6 +2100,8 @@ function Title() {
 export default definePlugin(() => {
   ui("plugin frontend loaded");
   getGpuKeep().then(tabPrefs).catch(() => {});
+  addPages();
+  getUiStyle().then((x) => showLook(x.style)).catch(() => showLook("classic"));
   // Keep awake: Steam's own sleep timers stay at Never while it is on and an eGPU is mounted. No eGPU: paused (timers put
   // back, sleep block dropped) but the user's choice stays on, and it resumes when the eGPU is back (also after a reboot).
   // ponytail: 3 minutes of no eGPU before pausing — the Thunderbolt link can take minutes to come up after boot/replug
@@ -1658,6 +2117,7 @@ export default definePlugin(() => {
     try { await maybeOfferScreen(); } catch { /* backend not up yet */ }
     try { await maybeOfferSteamUi(); } catch { /* backend not up yet */ }
     try { await maybeAskKernel(); } catch { /* backend not up yet */ }
+    try { await maybeOfferLook(); } catch { /* backend not up yet */ }
     try { await maybeOfferClawdeck(); } catch { /* backend not up yet */ }
     try { await maybeOfferAtlas8Fix(); } catch { /* backend not up yet */ }
     try { await awakeCheck(); } catch { /* backend not up yet */ }
@@ -1681,6 +2141,6 @@ export default definePlugin(() => {
   title: <Title />,
   content: <Content />,
   icon: <FaPlug />,
-  onDismount() { if (tabPref.shown || tabPref.on) qamTab(false); clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
+  onDismount() { dropPages(); if (tabPref.shown || tabPref.on) qamTab(false); clearInterval(notices); launches?.unregister?.(); modes?.unregister?.(); clearTimeout(modeTimer); },
 };
 });
