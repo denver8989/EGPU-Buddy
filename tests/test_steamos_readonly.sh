@@ -90,12 +90,12 @@ plugin = runpy.run_path('decky-plugin/egpu-buddy/main.py')['Plugin']()
 g = plugin.get_setup_status.__globals__
 assert g['PREFIX'] == '/usr/local'
 os.rename('/opt/hold', '/opt/egpu-buddy')
-g['_settle_detach_status'] = Mock(side_effect=InterruptedError)
+g['_heal_audio'] = Mock(side_effect=InterruptedError)
 try:
     asyncio.run(plugin.get_status())
 except InterruptedError:
     pass
-g['_settle_detach_status'].assert_called_once()
+g['_heal_audio'].assert_called_once()
 assert g['GENERIC'] == '/opt/egpu-buddy/sbin/egpu-generic'
 os.chmod('/opt', 0o777)
 warning = asyncio.run(plugin.get_setup_status())['unsupported']
