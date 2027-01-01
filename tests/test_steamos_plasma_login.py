@@ -28,7 +28,7 @@ class PlasmaLogin(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data if isinstance(data, bytes) else (data + "\n").encode())
 
-    def run_script(self, script, session="42", steam=True, **env):
+    def run_script(self, script, session="42", steam=True, rc=0, **env):
         for path in ("/etc/", "/run/", "/sys/", "/usr/lib/steamos/"):
             script = script.replace(path, str(self.root) + path)
         mocks = """
@@ -41,9 +41,10 @@ unpin_session(){ echo unpin >> calls; }
 """
         calls = self.root / "calls"
         calls.write_text("")
-        subprocess.run(["bash", "-c", mocks + script], cwd=self.root, check=True,
-                       env=dict(PATH="/usr/bin:/bin", XDG_SESSION_ID=session, STEAM=str(int(steam)),
-                                ST=str(self.root / "run/nvegpu"), **env))
+        result = subprocess.run(["bash", "-c", mocks + script], cwd=self.root,
+                                env=dict(PATH="/usr/bin:/bin", XDG_SESSION_ID=session, STEAM=str(int(steam)),
+                                         ST=str(self.root / "run/nvegpu"), **env))
+        self.assertEqual(result.returncode, rc)
         return calls.read_text().strip()
 
     def attach(self, steam=True):
@@ -91,12 +92,57 @@ unpin_session(){ echo unpin >> calls; }
         self.assertFalse((self.root / "run/nvegpu/generic-attach-session").exists())
         self.assertFalse(self.run_script(HOOK, steam=False))
 
-    def test_successful_detach_requires_replacement_kwin(self):
-        start = GENERIC.index('  if [ -n "$K0" ]')
-        block = self.helpers + GENERIC[start:GENERIC.index("  : > /run/nvegpu/detached-this-boot", start)]
+    def test_detach_cleanup_after_game_mode_attach(self):
+        start = GENERIC.index("  finish_detach(){")
+        block = GENERIC[start:GENERIC.index("  if game_mode; then", start)]
+        block = block.replace("/usr/local/sbin/egpu-cec-release", "true")
+        script = self.helpers + """
+as_deck(){ :; }
+pgrep(){ echo "$k"; }
+U=1000; PENDING=pending; DMODE=mode; modes=
+""" + block + 'exit "$RESULT"'
+        for code in (0, 5, 6, 7):
+            self.assertEqual(self.run_script(script, K0="31", k="32", RESULT=str(code), rc=code), "unpin")
         for old, new in [("", ""), ("31", ""), ("31", "31")]:
-            self.assertFalse(self.run_script(block, K0=old, k=new))
-        self.assertEqual(self.run_script(block, K0="31", k="32"), "unpin")
-        self.assertFalse(self.run_script(block, steam=False, K0="31", k="32"))
+            self.assertFalse(self.run_script(script, K0=old, k=new, RESULT="0"))
+        self.assertFalse(self.run_script(script, steam=False, K0="31", k="32", RESULT="0"))
         self.write("etc/nv-egpu-buddy/boot-desktop", "")
-        self.assertFalse(self.run_script(block, K0="31", k="32"))
+        self.assertFalse(self.run_script(script, K0="31", k="32", RESULT="0"))
+
+    def recovery(self, scenario="", steam=True):
+        start = GENERIC.index("release_recovered_desktop(){")
+        block = GENERIC[start:GENERIC.index("audio(){", start)]
+        script = self.helpers + block + """
+U=1000; MARK=attached; PENDING=pending; ticks=0
+sleep(){ ((++ticks)); }
+pgrep(){
+  if [ "${!#}" = plasmashell ]; then [ "$CASE" != noshell ]; return; fi
+  if [ "$ticks" -lt 3 ]; then echo 31; else echo 32; fi
+}
+igpu_card(){ echo card2; }
+readlink(){
+  if [ "$CASE" != wrong ]; then echo /dev/dri/card2; fi
+  if [ "$ticks" -lt 3 ] || [ "$CASE" = stale ]; then echo '/dev/dri/card0 (deleted)'; fi
+}
+game_mode(){ [ "$CASE" = game ]; }
+egpu_find(){ [ "$CASE" = reattached ]; }
+flock(){
+  if [ "$1" = -u ]; then echo unlock >> calls; return; fi
+  if [ "$CASE" = raced ]; then touch attached; fi
+  [ "$CASE" != busy ]
+}
+unpin_session(){ echo "unpin $ticks" >> calls; }
+release_recovered_desktop
+"""
+        return self.run_script(script, CASE=scenario, steam=steam)
+
+    def test_cable_pull_waits_for_panel_desktop(self):
+        self.assertEqual(self.recovery(), "unlock\nunpin 4")
+        self.assertFalse(self.recovery(steam=False))
+        self.write("etc/nv-egpu-buddy/boot-desktop", "")
+        self.assertFalse(self.recovery())
+
+    def test_cable_pull_preserves_newer_pin(self):
+        for case in ("noshell", "wrong", "stale", "game", "reattached", "busy", "raced"):
+            with self.subTest(case=case):
+                self.assertEqual(self.recovery(case), "unlock")

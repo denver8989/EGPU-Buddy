@@ -96,6 +96,29 @@ pin_plasma(){ pgrep -U 1000 -x kwin_wayland >/dev/null || return 0
   /usr/local/sbin/egpu-dm-session pin plasma >/dev/null 2>&1 &&
     log "login fallback -> plasma (losing the card returns to the desktop, not Game Mode)"; }
 unpin_session(){ [ -x /usr/local/sbin/egpu-dm-session ] && /usr/local/sbin/egpu-dm-session unpin >/dev/null 2>&1 || true; }
+release_recovered_desktop(){
+  local pid last="" card fds
+  steamos_plasma_pin || return 0
+  # Let a quick reconnect take the lock while Plasma recovers.
+  flock -u 9 || return 0
+  for _ in {1..30}; do
+    sleep 1
+    [ ! -e "$MARK" ] && [ ! -e "$PENDING" ] || return 0
+    pid=$(pgrep -n -U "$U" -x kwin_wayland)
+    if [ -z "$pid" ] || [ "$pid" != "$last" ]; then last=$pid; continue; fi
+    pgrep -U "$U" -x plasmashell >/dev/null || continue
+    card=$(igpu_card); [ -n "$card" ] || continue
+    fds=$(readlink /proc/"$pid"/fd/* 2>/dev/null)
+    grep -Fxq "/dev/dri/$card" <<< "$fds" || continue
+    grep -Eq '^/dev/dri/card[0-9]+ \(deleted\)$' <<< "$fds" && continue
+    flock -w 2 9 || return 0
+    [ ! -e "$MARK" ] && [ ! -e "$PENDING" ] && steamos_plasma_pin || return 0
+    if ! game_mode && ! egpu_find >/dev/null && [ "$pid" = "$(pgrep -n -U "$U" -x kwin_wayland)" ]; then
+      unpin_session
+    fi
+    return 0
+  done
+}
 audio(){ [ -x "$USER_BIN/egpu-audio.sh" ] && as_deck "$USER_BIN/egpu-audio.sh" "$1" >/dev/null 2>&1 || true; }
 panel_output_back(){   # the panel must come back as an OUTPUT, not just back-lit: the attach path
   local wd                                   # disables it for external-only and nothing re-enables it,
@@ -488,8 +511,19 @@ detach)
   # make its nodes root-only for the move; open fds are unaffected, chmod also masks the seat ACL. Restored on failure.
   nodes="/dev/dri/$card /dev/dri/$(render_of "$card")"; modes=""
   for n in $nodes; do modes="$modes $n:$(stat -c %a "$n" 2>/dev/null)"; chmod 000 "$n" 2>/dev/null; done
-  trap '/usr/local/sbin/egpu-cec-release --restore >/dev/null 2>&1; as_deck systemctl --user start wireplumber >/dev/null 2>&1; rm -f $PENDING $DMODE; for m in $modes; do [ -e "${m%%:*}" ] && chmod "${m##*:}" "${m%%:*}" 2>/dev/null; done' EXIT
   K0=; k=
+  finish_detach(){
+    /usr/local/sbin/egpu-cec-release --restore >/dev/null 2>&1
+    as_deck systemctl --user start wireplumber >/dev/null 2>&1
+    rm -f $PENDING $DMODE
+    for m in $modes; do [ -e "${m%%:*}" ] && chmod "${m##*:}" "${m%%:*}" 2>/dev/null; done
+    # A failed PCI removal can still leave us in a new Plasma session.
+    if [ -n "$K0" ] && steamos_plasma_pin; then
+      k=$(pgrep -U "$U" -x kwin_wayland | head -1)
+      [ -n "$k" ] && [ "$k" != "$K0" ] && unpin_session
+    fi
+  }
+  trap finish_detach EXIT
   if game_mode; then
     rm -f /run/user/1000/nv-egpu-buddy-gamescope-starts; G0=$(pgrep -n -x 'gamescope(-wl)?'); as_deck systemctl --user restart gamescope-session.target >/dev/null 2>&1 &
     for _ in $(seq 1 45); do sleep 2; g=$(pgrep -n -x 'gamescope(-wl)?'); [ -n "$g" ] && [ "$g" != "$G0" ] && break; done
@@ -575,9 +609,6 @@ detach)
     log "removing ${fn##*/} ($(basename "$(readlink -f "$fn/driver" 2>/dev/null)"))"; sync; echo 1 > "$fn/remove" 2>/dev/null; done
   rm -f $MARK $MOVED
   if egpu_find >/dev/null; then status FAILED "The eGPU did not leave the bus. Do not unplug; reboot first."; log "remove failed"; exit 6; fi
-  if [ -n "$K0" ] && [ -n "$k" ] && [ "$k" != "$K0" ] && steamos_plasma_pin; then
-    unpin_session
-  fi
   : > /run/nvegpu/detached-this-boot   # egpu-shutdown-teardown: the reboot after this hung (report AP3WSW)
   log "eGPU $bdf removed"; status SAFE_COMPLETE "Safe to unplug the cable."
   ;;
@@ -597,7 +628,10 @@ surprise)
   [ -x /usr/local/sbin/egpu-surprise-recover ] && systemd-run --no-block --collect --quiet \
     --unit="egpu-steam-watch-$(date +%s)" /usr/local/sbin/egpu-surprise-recover --steam-watch >/dev/null 2>&1 || true
   if game_mode; then sleep 3; rm -f /run/user/1000/nv-egpu-buddy-gamescope-starts; as_deck systemctl --user restart gamescope-session.target >/dev/null 2>&1; status IDLE "eGPU unplugged. Game Mode is back on the handheld screen."
-  else pin_plasma; fi                                      # KWin exits when its primary GPU vanishes; autologin brings Plasma back on the panel
+  else
+    pin_plasma
+    release_recovered_desktop
+  fi
   ;;
 *) echo "usage: egpu-generic attach [--manual] [--force] | bringup [--boot] | resume | detach | surprise"; exit 2 ;;
 esac
