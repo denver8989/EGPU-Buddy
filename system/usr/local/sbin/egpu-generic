@@ -85,6 +85,12 @@ user_env_igpu(){ local ic; ic=$(igpu_card)
 # pinned to the eGPU, so it dies with the cable, and the login manager then autologins into ITS default
 # - Game Mode on SteamOS - within the same second, long before anything here can react. egpu-dm-session
 # knows both login managers and names its drop-in so it out-sorts the ones the distro ships.
+steamos_plasma_pin(){
+  command -v steamos-readonly >/dev/null 2>&1 &&
+    [ "$(cat /etc/nv-egpu-buddy/track 2>/dev/null)" != nv-gpu-buddy ] &&
+    [ ! -e /etc/nv-egpu-buddy/boot-desktop ] &&
+    grep -qsE '^Session=plasma(wayland)?[.]desktop$' /etc/sddm.conf.d/{zzs,zzz}-egpu-buddy-session.conf
+}
 pin_plasma(){ pgrep -U 1000 -x kwin_wayland >/dev/null || return 0
   [ -x /usr/local/sbin/egpu-dm-session ] || return 0
   /usr/local/sbin/egpu-dm-session pin plasma >/dev/null 2>&1 &&
@@ -340,6 +346,10 @@ bringup|attach)
     exit 0
   fi
   touch $MOVED; set_boot_vga "$bdf"; pin_plasma
+  if steamos_plasma_pin; then
+    # The shutdown hook must keep the pin during Buddy's own logout.
+    loginctl show-seat seat0 -p ActiveSession --value > "$ST/generic-attach-session" 2>/dev/null || rm -f "$ST/generic-attach-session"
+  fi
   # eGPU first = KWin renders on it; the built-in GPU stays in the list so kscreen can switch the panel off properly
   as_deck systemctl --user set-environment "KWIN_DRM_DEVICES=/dev/dri/$card:/dev/dri/$(igpu_card)" \
     "DRI_PRIME=pci-$(printf '%s' "$bdf" | tr ':.' '__')!" >/dev/null 2>&1
@@ -479,6 +489,7 @@ detach)
   nodes="/dev/dri/$card /dev/dri/$(render_of "$card")"; modes=""
   for n in $nodes; do modes="$modes $n:$(stat -c %a "$n" 2>/dev/null)"; chmod 000 "$n" 2>/dev/null; done
   trap '/usr/local/sbin/egpu-cec-release --restore >/dev/null 2>&1; as_deck systemctl --user start wireplumber >/dev/null 2>&1; rm -f $PENDING $DMODE; for m in $modes; do [ -e "${m%%:*}" ] && chmod "${m##*:}" "${m%%:*}" 2>/dev/null; done' EXIT
+  K0=; k=
   if game_mode; then
     rm -f /run/user/1000/nv-egpu-buddy-gamescope-starts; G0=$(pgrep -n -x 'gamescope(-wl)?'); as_deck systemctl --user restart gamescope-session.target >/dev/null 2>&1 &
     for _ in $(seq 1 45); do sleep 2; g=$(pgrep -n -x 'gamescope(-wl)?'); [ -n "$g" ] && [ "$g" != "$G0" ] && break; done
@@ -564,6 +575,9 @@ detach)
     log "removing ${fn##*/} ($(basename "$(readlink -f "$fn/driver" 2>/dev/null)"))"; sync; echo 1 > "$fn/remove" 2>/dev/null; done
   rm -f $MARK $MOVED
   if egpu_find >/dev/null; then status FAILED "The eGPU did not leave the bus. Do not unplug; reboot first."; log "remove failed"; exit 6; fi
+  if [ -n "$K0" ] && [ -n "$k" ] && [ "$k" != "$K0" ] && steamos_plasma_pin; then
+    unpin_session
+  fi
   : > /run/nvegpu/detached-this-boot   # egpu-shutdown-teardown: the reboot after this hung (report AP3WSW)
   log "eGPU $bdf removed"; status SAFE_COMPLETE "Safe to unplug the cable."
   ;;
