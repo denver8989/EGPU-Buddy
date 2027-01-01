@@ -120,11 +120,13 @@ async function refresh(){let s; try{s=await(await fetch("/api/status")).json()}c
  if(on&&plOk&&!userTouched){const mn=Math.round(+g["power.min_limit"]||100), mx=Math.round(+g["power.max_limit"]||320), cur=Math.round(+g["power.limit"]||mx);
   $("pl").min=Math.max(100,mn); $("pl").max=Math.min(320,mx); $("pl").value=cur; S("pl-v",cur+" W");}
  $("pl-apply").disabled=!(on&&plOk); $("a-reset").disabled=!on; $("a-detach").disabled=!s.present; $("a-attach").disabled=!!(s.present&&s.driver_loaded);
- const d=s.detach, gm=s.gm, stale=!!(d&&d.state==="SAFE_COMPLETE"&&s.present&&s.driver_loaded);   // a finished Safe Detach no longer applies once the eGPU is back
- if(d&&d.state&&d.state!=="IDLE"&&!stale){$("msg").className="msg"+(/FAIL|DO_NOT|INCOMPLETE/.test(d.state)?" err":""); $("msg").textContent=d.state+": "+(d.message||"")}
- else if(gm&&gm.state&&gm.state!=="ATTACHED"){$("msg").textContent=gm.state+": "+(gm.message||"")}
+ const d = s.detach, gm = s.gm, present = s.present && s.track !== "nv-gpu-buddy";
+ const staleDesktop = present && d && d.state === "SAFE_COMPLETE";
+ const staleGame = present && gm && (gm.state === "SAFE_COMPLETE" || gm.state === "DETACHED");
+ if(d&&d.state&&d.state!=="IDLE"&&!staleDesktop){$("msg").className="msg"+(/FAIL|DO_NOT|INCOMPLETE/.test(d.state)?" err":""); $("msg").textContent=d.state+": "+(d.message||"")}
+ else if(gm&&gm.state&&gm.state!=="ATTACHED"&&!staleGame){$("msg").textContent=gm.state+": "+(gm.message||"")}
  else if(s.last&&s.last.action){const l=s.last; $("msg").className="msg"+(l.state==="failed"?" err":""); $("msg").style.whiteSpace="pre-wrap";
   $("msg").textContent=l.state==="running"?(l.action+": working…"):l.state==="ok"?(l.action+": done."+(l.out?"\n"+l.out:"")):(l.action+" failed (rc "+l.rc+")\n"+(l.out||"no output"))}
- else if(stale){$("msg").className="msg"; $("msg").textContent="The eGPU is attached again."}}
+ else if(staleDesktop || staleGame || (present && /^(SAFE_COMPLETE|DETACHED):/.test($("msg").textContent))){$("msg").className="msg"; $("msg").textContent="The eGPU is attached again."}}
 refresh(); setInterval(refresh,2000);
 </script></body></html>

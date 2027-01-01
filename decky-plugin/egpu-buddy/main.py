@@ -716,16 +716,25 @@ def _unstick_audio_detach():
     decky.logger.info("sound card released" if not stuck() else "the detach still waits for the sound card")
 
 
-def _settle_detach_status():
-    """After a safe detach the status says 'safe to unplug' until the cable is actually pulled; once the
-    enclosure is gone, retire that message."""
-    st = _json(GM_STATUS)
-    if st.get("state") in ("SAFE_COMPLETE", "DETACHED") and not _dock_present() and not _gpu_bdf():
-        try:
-            with open(GM_STATUS, "w") as f:
-                json.dump({"state": "IDLE", "message": "eGPU disconnected."}, f)
-        except OSError:
-            pass
+def _settle_detach_status(st, bdf, dock_present):
+    if st.get("state") not in ("SAFE_COMPLETE", "DETACHED"):
+        return st
+    # Attach can restore PCI without unplugging the dock or between two polls.
+    if bdf and not _track():
+        settled = {"state": "ATTACHED", "message": "The eGPU is attached again."}
+    elif not bdf and not dock_present:
+        settled = {"state": "IDLE", "message": "eGPU disconnected."}
+    else:
+        return st
+    current = _json(GM_STATUS)
+    if current != st:
+        return current
+    try:
+        with open(GM_STATUS, "w") as f:
+            json.dump(settled, f)
+    except OSError:
+        pass
+    return settled
 
 
 def _audio_sink():
@@ -2767,6 +2776,8 @@ class Plugin:
         # root services leave a one-line notice here (e.g. the driver being built ahead of a staged SteamOS update)
         try: text = open("/run/nvegpu/notice").read().strip(); os.remove("/run/nvegpu/notice")
         except OSError: text = ""
+        if text == "Safe to unplug the eGPU." and not _track() and (_gpu_bdf() or _generic_egpu()):
+            return ""
         if text: _sh(["logger", "-t", "egpu-buddy", f"notice shown in Game Mode: {text[:200]}"], 3)   # in the report's journal
         return text
 
@@ -2855,17 +2866,20 @@ class Plugin:
 
     async def get_status(self):
         _refresh_helper_paths()
-        _settle_detach_status(); _heal_audio()
+        _heal_audio()
+        gm_status = _json(GM_STATUS)
         bdf = _gpu_bdf()
         gen = None if bdf else _generic_egpu()   # AMD / Intel eGPU (beta): same status fields, no NVIDIA telemetry
         if gen: bdf = gen[0]
+        dock_present = _dock_present()
+        gm_status = _settle_detach_status(gm_status, bdf, dock_present)
         game_mode = _gamescope_running()
         driver = os.path.exists("/sys/module/nvidia_drm")
         output = _gamescope_env("OUTPUT_CONNECTOR").split(",")[0] if game_mode else ""
         status = {
             "present": bool(bdf), "bdf": bdf, "driver_loaded": driver, "vendor": gen[1] if gen else ("nvidia" if bdf else ""),
             "game_mode": game_mode, "game_running": _game_running() if game_mode else False, "ogui": _ogui_running(),
-            "attach_pending": os.path.exists(GM_PENDING), "dock_present": _dock_present(),
+            "attach_pending": os.path.exists(GM_PENDING), "dock_present": dock_present,
             # Game Mode on the handheld screen (or a USB-C screen on it) with the games on the eGPU
             "dock": _dock_label(bdf),
             "xgm": _xgm_state() if _dock_label(bdf) else {},
@@ -2877,7 +2891,7 @@ class Plugin:
             "output": output,
             # ROG Ally / XG Mobile (CLAUDE.md gate): the plugin keeps its page and the focused control while a setting is applied
             "ally_xgm": _ally_xgm(),
-            "gm_status": _json(GM_STATUS), "desktop_status": _json(DESKTOP_STATUS),
+            "gm_status": gm_status, "desktop_status": _json(DESKTOP_STATUS),
             # Strip NULs and control characters: a hardware reset can leave this file NUL-padded
             # (data written but never flushed), and the raw bytes rendered as a row of boxes in the
             # interface — "last: {}{}{}{}..." instead of a date.
