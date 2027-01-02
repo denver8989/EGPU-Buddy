@@ -323,11 +323,12 @@ kernel; `sudo egpu-kernel-cmdline --apply` writes them for rpm-ostree, Limine (`
 or systemd-boot entries, keeping a backup, and regenerates the boot config:
 
 ```
-nvidia-drm.modeset=1 pci=realloc=on,hpmemsize=512M,noaer pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native
+nvidia-drm.modeset=1 pci=realloc=on,noaer pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native
 ```
 
-`hpmemsize=512M` asks for space on empty hot-plug ports. The 16 GB BAR1 (ReBAR) comes from the resize at attach, not from
-a parameter: `hpmemprefsize=16G`, in the line up to 0.7.342, was never a kernel option and did nothing. `noaer` and
+The 16 GB BAR1 (ReBAR) comes from the resize at attach, not from a parameter. The line up to 0.7.342 also had
+`hpmemprefsize=16G`, which was never a kernel option, and `hpmemsize=512M`, which asked for more 32-bit space than a USB4
+port has. Lines that still have them are accepted. `noaer` and
 `pcie_aspm=off` stop the USB4 link from being reset by correctable-error storms.
 
 **AMD / Intel installs:** the first install writes the parameters (without the NVIDIA one); after that an update writes only

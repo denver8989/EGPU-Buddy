@@ -6,11 +6,13 @@
 # bootloader config (backup kept) and regenerates it; a reboot is needed afterwards.
 set -u
 # The large memory window (BAR1 / BAR0) comes from the resize and re-enumeration in egpu-boot-enumerate.sh and the kernel's
-# own allocation, not from a parameter here. Up to 0.7.342 the line also had hpmemprefsize=16G: the kernel has no such
-# option and ignored it (GitHub #25). Do not "correct" it to hpmmioprefsize: that reserves 16 GiB per empty hot-plug port.
-# $OLDPCI: a line that still has it counts as ours, so nobody is asked to reboot; the next write leaves it out.
-OLDPCI=,hpmemprefsize=16G
-WANT="nvidia-drm.modeset=1 pci=realloc=on,hpmemsize=512M,noaer pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native"
+# own allocation, not from a parameter here. Up to 0.7.342 the line also had two options (GitHub #25): hpmemprefsize=16G,
+# which the kernel does not have (do not "correct" it to hpmmioprefsize: 16 GiB per empty hot-plug port), and hpmemsize=512M,
+# which asks for more 32-bit space than a USB4 port has (1.6 GB of 384 MB) and made the eGPU's own windows fail at first.
+# A line that still has them counts as ours, so nobody is asked to reboot; the next write leaves them out.
+without_old(){ local s=${1//,hpmemsize=512M/}; printf '%s' "${s//,hpmemprefsize=16G/}"; }
+OURPCI='pci=realloc=on(,hpmemsize=512M)?(,hpmemprefsize=16G)?(,noaer)?'   # every pci= this tool has written, nothing of the user's
+WANT="nvidia-drm.modeset=1 pci=realloc=on,noaer pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native"
 
 # Intel Arc in an enclosure: the xe driver asks its SR-IOV mailbox at probe, and over a Thunderbolt
 # tunnel that mailbox does not answer - the driver then waits out a three-minute fallback and gives up
@@ -70,7 +72,7 @@ if [ "${EGPU_KC_VENDOR:-$(cat /etc/nv-egpu-buddy/gpu-vendor 2>/dev/null)}" = amd
     ids=""; for i in $ALL; do [ "$(answer "$i")" = + ] && ids="$ids $i"; done; WANT=$(ids_want "$ids")
     # only the parameters written now, and the ones just switched off (exactly as we wrote them); the user's own stay
     keys=""; for t in $WANT; do keys="$keys|${t%%=*}"; done; toks=""; for t in $DROP; do case "$t" in pci|noaer) ;; *) toks="$toks|$t" ;; esac; done
-    case "$DROP" in *" pci"*) case " $WANT" in *" pci="*) ;; *) toks="$toks|pci=${PCI%,noaer}.*" ;; esac ;; esac
+    case "$DROP" in *" pci"*) case " $WANT" in *" pci="*) ;; *) toks="$toks|$OURPCI" ;; esac ;; esac
     STRIP="^(${keys#|})=|^(${toks#|})\$"; [ -n "$keys" ] || STRIP="^(${toks#|})\$"; [ -n "$toks" ] || STRIP="^(${keys#|})="; [ -n "$keys$toks" ] || STRIP='^$'
   else WANT=$(ids_want "$ALL"); fi
 elif [ "$MODE" = --choose ] || [ "$MODE" = --adopt ] || [ "$MODE" = --choices ]; then exit 0; fi
@@ -94,7 +96,7 @@ dma_source(){
     case "$(uname -r)" in *-eac*) ;; *) cat /proc/cmdline ;; esac; } 2>/dev/null | tr "\n\"'" '   '; }
 missing(){
   local cur p WANT="$WANT" STRIP="$STRIP"
-  cur=$(cat /proc/cmdline); cur=${cur//$OLDPCI/}; respect_dma "$cur"
+  cur=$(without_old "$(cat /proc/cmdline)"); respect_dma "$cur"
   for p in $WANT; do case " $cur " in *" $p "*) ;; *) printf '%s ' "$p";; esac; done
 }
 merge(){ # $1 = existing cmdline string -> string with our params (replacing any pci=/nvidia-drm.modeset=/pcie_aspm=/iommu= token)
@@ -119,7 +121,7 @@ written(){ local cfg
     # Match the IOMMU argument as a whole token. Keep the existing checks for other options.
     if [[ " $WANT " == *" iommu=pt "* && " $cfg " != *" iommu=pt "* ]]; then return 1; fi
   else local p WANT="$WANT" STRIP="$STRIP"; cfg=$(config); respect_dma "$(dma_source)"; fi
-  cfg=${cfg//$OLDPCI/}
+  cfg=$(without_old "$cfg")
   for p in $WANT; do case "$cfg" in *"$p"*) ;; *) return 1;; esac; done; return 0; }
 # --written: exit 0 when the bootloader CONFIGURATION carries all parameters (they survive the next kernel update).
 # A running kernel can have them from hand-edited boot entries while the configuration they are regenerated from
@@ -136,9 +138,10 @@ fi
 if [ "$MODE" = --adopt ]; then
   [ "$(id -u)" = 0 ] || { echo "--adopt needs root"; exit 1; }
   cfg=" $( { config; } | tr '\n"' '  ') "; [ -n "${cfg// /}" ] || cfg=" $(cat /proc/cmdline) "
+  cfg=$(without_old "$cfg")
   new=""; for i in $ALL; do a=$(answer "$i")
     if [ -z "$a" ]; then case "$i" in
-      pci) [[ "$cfg" == *" pci=${PCI%,noaer}"[,\ ]* ]] && a=+ ;;
+      pci) [[ "$cfg" =~ \ pci=realloc=on(,noaer)?\  ]] && a=+ ;;
       noaer) [[ "$cfg" =~ \ pci=([^\ ]*,)?noaer[,\ ] ]] && a=+ ;;
       *) [[ "$cfg" == *" $i "* ]] && a=+ ;; esac; fi
     [ -z "$a" ] || new="$new $a$i"; done
@@ -180,7 +183,7 @@ if [ "$MODE" = --diagnose ]; then
   cfg=$(ls /efi/EFI/steamos/grub.cfg /boot/efi/EFI/steamos/grub.cfg /boot/grub/grub.cfg 2>/dev/null | head -1)
   echo "missing on this boot: $(missing)"; echo "drop-in: $(grep -s CMDLINE_LINUX_DEFAULT /etc/default/grub.d/egpu-buddy.cfg | cut -c1-200)"
   for c in $cfg $cfg.bak-egpu-buddy; do [ -f "$c" ] || continue
-    echo "$c: $(stat -c '%y %s bytes' "$c"), $(grep -c '^menuentry ' "$c") entries, our parameters $(grep -q hpmemsize "$c" && echo in || echo NOT in)"
+    echo "$c: $(stat -c '%y %s bytes' "$c"), $(grep -c '^menuentry ' "$c") entries, our parameters $(grep -q pci=realloc=on "$c" && echo in || echo NOT in)"
     grep -E 'vmlinuz' "$c" | head -2 | cut -c1-220 | sed 's/^/  /'; done
   tmp=$(mktemp); err=$(grub-mkconfig -o "$tmp" 2>&1 >/dev/null); rc=$?
   echo "test rebuild (not used): rc $rc, $(grep -c '^menuentry ' "$tmp") entries"; grep -E 'vmlinuz' "$tmp" | head -2 | cut -c1-220 | sed 's/^/  /'
@@ -208,7 +211,7 @@ if command -v rpm-ostree >/dev/null 2>&1; then                       # Bazzite /
   args=(); for p in $WANT; do args+=(--append-if-missing="$p"); done
   for t in $DROP; do case "$t" in pci|noaer) ;; *) args+=(--delete-if-present="$t") ;; esac; done
   if [ -n "$ALL" ] && [[ " $WANT" != *" pci="* ]]; then   # AMD / Intel without our pci=: only ours is taken out, just switched off
-    if [[ "$DROP " == *" pci "* ]]; then cur=$(tr ' ' '\n' <<< "$cur" | grep -F "pci=${PCI%,noaer}"); else cur=""; fi; fi
+    if [[ "$DROP " == *" pci "* ]]; then cur=$(tr ' ' '\n' <<< "$cur" | grep -xE "$OURPCI"); else cur=""; fi; fi
   case "$cur" in *pci=*) args+=(--delete-if-present="$(echo "$cur" | tr ' ' '\n' | grep '^pci=' | head -1)");; esac
   if [ $DRY = 1 ]; then echo "would run: rpm-ostree kargs ${args[*]}"; else rpm-ostree kargs "${args[@]}" && did=1; fi
 elif [ -f /etc/default/limine ]; then                                 # CachyOS Limine (limine-entry-tool regenerates limine.conf)
@@ -247,7 +250,7 @@ elif [ -f /etc/default/limine ]; then                                 # CachyOS 
       conf=$(find ${esp:-} /boot /efi /boot/efi -maxdepth 4 -iname limine.conf 2>/dev/null | head -1)
       if [ -n "$conf" ] && grep -iE '^[[:space:]]*(kernel_)?cmdline:' "$conf" | grep -qv 'root='; then
         cp -a "$B" "$L"; regen; regen=""; echo "a regenerated Limine entry had no root=: put $L back and regenerated"
-      elif [ -n "$conf" ] && grep -q 'hpmemsize' "$conf"; then echo "Limine entries regenerated (${regen:-?}): $conf"; did=1
+      elif [ -n "$conf" ] && grep -q 'pci=realloc=on' "$conf"; then echo "Limine entries regenerated (${regen:-?}): $conf"; did=1
       elif [ -n "$regen" ]; then echo "$regen ran but ${conf:-limine.conf} does not carry the parameters yet"; did=1
       else echo "could not regenerate Limine entries: run limine-update (or limine-mkinitcpio) by hand"; fi
     else regen=""; fi
