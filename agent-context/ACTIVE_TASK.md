@@ -4,6 +4,10 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2027-01-02: PR #24 (Labaman, hotfix for a race in #23) reviewed, change requested on the PR, NOT merged
+- Race is real: simulated 400 writes, master lost 1, PR lost 0. Merges cleanly onto 0.7.341, all tests pass. Nothing run on a device.
+- Blocker: the shell `flock` calls have no time limit (boot, attach, detach, cable pull). Lock held = the helper hangs (reproduced). Ask for: `{ flock -w 2 9; printf ... > FILE; } 9>>FILE` (still writes after 2 s). Posted 2027-01-02 (owner: ok); waiting for Labaman.
+
 ## 2027-01-01: 0.7.341 RELEASED (owner told me to) | 4K->1080p fix CONFIRMED by dragneel (owner relayed) | owner is away from the eGPU
 - NVIDIA on SteamOS, every handheld: egpu-surprise-recover releases the desktop login pin once the desktop is back after a cable pull (`pin_done`, was ROG Ally / XG Mobile only). Kept when the eGPU is back already, with boot-desktop, on CachyOS and Bazzite. tests/test_cable_pull_pin.py + 6 simulated routes; no real pull on SteamOS.
 
