@@ -5,7 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SBIN = ROOT / "system/usr/local/sbin"
 UI = ROOT / "user/.local/bin/egpu-safe-detach-ui"
-REAL = "bash sh basename cat cp cut date env grep head ls mkdir readlink rm sed seq sort stat tail touch tr awk wc dirname timeout true tac".split()
+REAL = "flock bash sh basename cat cp cut date env grep head ls mkdir readlink rm sed seq sort stat tail touch tr awk wc dirname timeout true tac".split()
 
 
 class Fixture(unittest.TestCase):

@@ -19,7 +19,7 @@ rm -f $ST/gm-attach-pending
 as_deck systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XAUTHORITY KWIN_RENDER_NODES >/dev/null 2>&1
 gpu=$(lspci -Dn 2>/dev/null | awk '$2=="0300:" && $3 ~ /^10de:/{print $1; exit}')
 log "restarting gamescope-session (eGPU=${gpu:-absent}, force=$force)"
-echo '{"state":"SWITCHING","message":"Restarting Game Mode onto the eGPU display..."}' > $ST/gm-status.json
+{ flock -w 2 8 || :; echo '{"state":"SWITCHING","message":"Restarting Game Mode onto the eGPU display..."}' > "$ST/gm-status.json"; } 8>>"$ST/gm-status.json"
 G0=$(pgrep -n -x 'gamescope(-wl)?')
 # a deliberate restart is not a crash: reset the gamescope shim's crash-loop counter first
 rm -f /run/user/1000/nv-egpu-buddy-gamescope-starts; as_deck systemctl --user restart gamescope-session.target >/dev/null 2>&1 &
@@ -33,9 +33,9 @@ if [ -n "$g" ]; then
   systemd-run --no-block --collect --quiet --unit=egpu-hdmi-link /usr/local/sbin/egpu-hdmi-link watch >/dev/null 2>&1 || true
 # mangoapp (Steam performance overlay) races the session restart and hits its start limit -> revive it
 as_deck systemctl --user reset-failed gamescope-mangoapp.service 2>/dev/null; as_deck systemctl --user restart gamescope-mangoapp.service 2>/dev/null || true
-  case "${oc%%,*}" in ""|"*"|eDP-1) printf '{"state":"ATTACHED","message":"Game Mode is on the handheld screen."}\n' > $ST/gm-status.json ;;
-                     *) printf '{"state":"ATTACHED","message":"Game Mode is on %s."}\n' "${oc%%,*}" > $ST/gm-status.json ;; esac
+  case "${oc%%,*}" in ""|"*"|eDP-1) { flock -w 2 8 || :; printf '{"state":"ATTACHED","message":"Game Mode is on the handheld screen."}\n' > "$ST/gm-status.json"; } 8>>"$ST/gm-status.json" ;;
+                     *) { flock -w 2 8 || :; printf '{"state":"ATTACHED","message":"Game Mode is on %s."}\n' "${oc%%,*}" > "$ST/gm-status.json"; } 8>>"$ST/gm-status.json" ;; esac
   case "${oc%%,*}" in ""|"*"|eDP-1) ;; *) /usr/local/sbin/egpu-panel off >/dev/null 2>&1 ;; esac   # handheld panel fully off while on the eGPU display
   exit 0
 fi
-log "gamescope did not come back"; echo '{"state":"FAILED","message":"Game Mode did not restart. Switch to Desktop and back."}' > $ST/gm-status.json; exit 4
+log "gamescope did not come back"; { flock -w 2 8 || :; echo '{"state":"FAILED","message":"Game Mode did not restart. Switch to Desktop and back."}' > "$ST/gm-status.json"; } 8>>"$ST/gm-status.json"; exit 4
