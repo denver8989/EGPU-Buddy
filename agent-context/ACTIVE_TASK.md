@@ -4,6 +4,13 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
+## 2027-01-02: issue #25 (Labaman: drop hpmemprefsize=16G, check hpmemsize=512M) | owner: yes to the change + reply draft, and "you can autonomously test what you have to on my device"; wants NVIDIA to keep max performance
+- Confirmed: the kernel has no `hpmemprefsize` option (6.11 to master). Old notes here that credit it (or "32G starves the card") are wrong: that change did nothing. They date from before the community fix for the fabric flood.
+- Change committed: new lines without it, an old line is accepted (no reboot, no refused eGPU). All tests pass. NOT released (needs the owner's OK), reply to Labaman NOT posted (draft for the owner first).
+- **Running on the owner's device:** `egpu-pci25.service` + /var/lib/egpu-pci25 (run.sh, progress, result-*), copy in ~/.cache/pci25/out. Three restarts by itself: B (hpmemsize only), C (neither), A (normal), about 10 min, then it removes itself and its Limine entries. A wrong boot = it cleans up and stops.
+- Baseline A0: BAR1 16384 MiB, Gen4 x4, 3.87 GB/s to / 3.91 from the card, 96 failed 512M allocations on the three empty ports of the eGPU box.
+- **Next:** wait for "all done" in ~/.cache/pci25/out/progress (do not restart or interrupt), compare result-A0/B/C/A, check /boot/limine.conf = limine.conf.orig and /etc/default/limine = default-limine.orig, reopen Firefox and Deluge (they were open), decide on hpmemsize, tell the owner, draft the reply, remove /var/lib/egpu-pci25 and ~/.cache/pci25.
+
 ## 2027-01-02: PR #24 (Labaman, hotfix for a race in #23) reviewed, MERGED (owner: merge and release), 0.7.342 RELEASED and verified
 - Race is real: simulated 400 writes, master lost 1, PR lost 0. Merges cleanly onto 0.7.341, all tests pass. Nothing run on a device.
 - Blocker: the shell `flock` calls have no time limit (boot, attach, detach, cable pull). Lock held = the helper hangs (reproduced). Ask for: `{ flock -w 2 9; printf ... > FILE; } 9>>FILE` (still writes after 2 s). Done in 766a165: all 15 status writes finish in 2 s with the lock held, 0 of 400 lost, all tests pass on 0.7.341. tests/test_steamos_readonly.sh must run from a clean export (git archive): old __pycache__ in the working folder makes it fail.
