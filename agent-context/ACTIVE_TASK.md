@@ -4,12 +4,13 @@
 - Outlines handhelds/msi-claw-8-ex.svg + acer-predator-atlas-8.svg drawn by us from review photos (upstream glyph repo has neither): UNCOMMITTED, waiting for the owner's OK on the preview. Then add a CREDITS line and release.
 - Disk cleanup on owner's LG2: 0.2 -> 87 GB free; orphan game prefixes + Desktop voice/motion folders moved to /mnt/7c84.../Moved-from-CachyOS-20261215.
 
-## 2027-01-02: issue #25 (Labaman: drop hpmemprefsize=16G, check hpmemsize=512M) | owner: yes to the change + reply draft, and "you can autonomously test what you have to on my device"; wants NVIDIA to keep max performance
-- Confirmed: the kernel has no `hpmemprefsize` option (6.11 to master). Old notes here that credit it (or "32G starves the card") are wrong: that change did nothing. They date from before the community fix for the fabric flood.
-- Change committed: new lines without it, an old line is accepted (no reboot, no refused eGPU). All tests pass. NOT released (needs the owner's OK), reply to Labaman NOT posted (draft for the owner first).
-- **Running on the owner's device:** `egpu-pci25.service` + /var/lib/egpu-pci25 (run.sh, progress, result-*), copy in ~/.cache/pci25/out. Three restarts by itself: B (hpmemsize only), C (neither), A (normal), about 10 min, then it removes itself and its Limine entries. A wrong boot = it cleans up and stops.
-- Baseline A0: BAR1 16384 MiB, Gen4 x4, 3.87 GB/s to / 3.91 from the card, 96 failed 512M allocations on the three empty ports of the eGPU box.
-- **Next:** wait for "all done" in ~/.cache/pci25/out/progress (do not restart or interrupt), compare result-A0/B/C/A, check /boot/limine.conf = limine.conf.orig and /etc/default/limine = default-limine.orig, reopen Firefox and Deluge (they were open), decide on hpmemsize, tell the owner, draft the reply, remove /var/lib/egpu-pci25 and ~/.cache/pci25.
+## 2027-01-02: issue #25 (Labaman: drop hpmemprefsize=16G, check hpmemsize=512M) | change pushed, NOT released; reply drafted, NOT posted (both need the owner's OK); owner wants NVIDIA to keep max performance
+- The kernel has no `hpmemprefsize` option (6.11 to master). Old notes here that credit it (or "32G starves the card") are wrong: that change did nothing. They date from before the community fix for the fabric flood.
+- Change: new lines without it, an old line is accepted (no reboot, no refused eGPU). All tests pass.
+- **Measured at boot with the eGPU attached (Legion Go 2, AORUS RTX 5060 Ti, 620.85.02, kernel 7.4.0-4-cachyos), one boot each:** A (old line), B (hpmemsize only), C (neither): all BAR1 16384 MiB, Gen4 x4, 3.87 GB/s to / 3.91-3.92 from the card, picture on HDMI-A-1, no Xid. A and B have identical windows and 138 failed allocations; C 80.
+- hpmemsize=512M: three empty ports x 512M + the card = 1.6 GB (0x64100000) of 32-bit space, the port has 384M. The card's own BAR0 fails at first and is placed on a retry. In C the card's BAR0 never fails and the empty ports get 2M each.
+- hpmemsize=512M STAYS until a real NVIDIA hot-plug without it is tested with the owner at the device (the 3080 once hung on hot-plug; that is why it was added). Boot C needs /var/lib/nvegpu/cmdline-ok moved away, or boot-enumerate leaves the eGPU alone.
+- Device restored exactly (limine.conf, /etc/default/limine), test files removed, Firefox / Deluge / NordVPN reopened.
 
 ## 2027-01-02: PR #24 (Labaman, hotfix for a race in #23) reviewed, MERGED (owner: merge and release), 0.7.342 RELEASED and verified
 - Race is real: simulated 400 writes, master lost 1, PR lost 0. Merges cleanly onto 0.7.341, all tests pass. Nothing run on a device.
