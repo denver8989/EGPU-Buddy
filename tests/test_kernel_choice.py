@@ -5,7 +5,8 @@ import tempfile
 import unittest
 
 SOURCE = Path(__file__).resolve().parents[1] / "system/usr/local/sbin/egpu-kernel-cmdline"
-PCI = "pci=realloc=on,hpmemsize=512M,hpmemprefsize=16G"
+PCI = "pci=realloc=on,hpmemsize=512M"
+OLD = PCI + ",hpmemprefsize=16G"   # up to 0.7.342: an option the kernel never had (GitHub #25)
 REST = "pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native"
 FULL = f"{PCI},noaer {REST}"
 
@@ -73,6 +74,19 @@ for a in "$@"; do case "$a" in --append-if-missing=*) v=${{a#*=}}; case "$l" in 
             self.go("--written"); self.go("--check"); self.go("--pending", rc=1)
             self.go("--apply", rc=None)
             self.assertEqual(sorted(self.args()), sorted(before))
+
+    def test_old_line_is_accepted_and_cleaned_by_the_next_write(self):
+        for vendor in ("nvidia", "amd"):
+            for k in self.each():
+                modeset = "nvidia-drm.modeset=1 " if vendor == "nvidia" else ""
+                blacklist = " rd.driver.blacklist=nouveau modprobe.blacklist=nouveau" if vendor == "nvidia" and k == "ostree" else ""
+                self.system(k, f"quiet {modeset}{OLD},noaer {REST}{blacklist}", vendor)
+                if vendor == "amd": self.go("--adopt"); self.assertEqual(set(self.state().values()), {"yes"})
+                self.go("--check"); self.go("--written"); self.go("--pending", rc=1)   # no reboot, no rewrite
+                if k == "sdboot": continue
+                self.go("--apply", rc=None); a = self.args()
+                self.assertEqual([x for x in a if x.startswith("pci=")], [PCI + ",noaer"]); self.assertIn("quiet", a)
+                self.go("--written"); self.go("--check")
 
     def test_choose_some(self):
         for k in self.each():

@@ -5,15 +5,12 @@
 # --check prints the parameters missing from the RUNNING kernel (exit 1 if any). --apply writes them into the
 # bootloader config (backup kept) and regenerates it; a reboot is needed afterwards.
 set -u
-# hpmemprefsize=16G: one value for both cards. It is the size the RTX 5060 Ti is proven at, and the
-# RTX 3080 reaches a full 16GiB BAR1 at this value too, so neither card needs a special case.
-#
-# Note it is a PER-EMPTY-HOTPLUG-PORT reserve, not a pool, and a Thunderbolt switch has four
-# downstream ports — so raising it does not help a starved card, it starves it further by handing
-# more of the root-port window to ports with nothing behind them. What actually places a large BAR
-# is the re-enumeration in egpu-boot-enumerate.sh: ask the card for the big BAR first, keep the
-# tunnel link up, and hand back every downstream port at once.
-WANT="nvidia-drm.modeset=1 pci=realloc=on,hpmemsize=512M,hpmemprefsize=16G,noaer pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native"
+# The large memory window (BAR1 / BAR0) comes from the resize and re-enumeration in egpu-boot-enumerate.sh and the kernel's
+# own allocation, not from a parameter here. Up to 0.7.342 the line also had hpmemprefsize=16G: the kernel has no such
+# option and ignored it (GitHub #25). Do not "correct" it to hpmmioprefsize: that reserves 16 GiB per empty hot-plug port.
+# $OLDPCI: a line that still has it counts as ours, so nobody is asked to reboot; the next write leaves it out.
+OLDPCI=,hpmemprefsize=16G
+WANT="nvidia-drm.modeset=1 pci=realloc=on,hpmemsize=512M,noaer pcie_aspm=off thunderbolt.host_reset=0 thunderbolt.clx=0 iommu=pt pcie_ports=native"
 
 # Intel Arc in an enclosure: the xe driver asks its SR-IOV mailbox at probe, and over a Thunderbolt
 # tunnel that mailbox does not answer - the driver then waits out a three-minute fallback and gives up
@@ -97,7 +94,7 @@ dma_source(){
     case "$(uname -r)" in *-eac*) ;; *) cat /proc/cmdline ;; esac; } 2>/dev/null | tr "\n\"'" '   '; }
 missing(){
   local cur p WANT="$WANT" STRIP="$STRIP"
-  cur=$(cat /proc/cmdline); respect_dma "$cur"
+  cur=$(cat /proc/cmdline); cur=${cur//$OLDPCI/}; respect_dma "$cur"
   for p in $WANT; do case " $cur " in *" $p "*) ;; *) printf '%s ' "$p";; esac; done
 }
 merge(){ # $1 = existing cmdline string -> string with our params (replacing any pci=/nvidia-drm.modeset=/pcie_aspm=/iommu= token)
@@ -122,6 +119,7 @@ written(){ local cfg
     # Match the IOMMU argument as a whole token. Keep the existing checks for other options.
     if [[ " $WANT " == *" iommu=pt "* && " $cfg " != *" iommu=pt "* ]]; then return 1; fi
   else local p WANT="$WANT" STRIP="$STRIP"; cfg=$(config); respect_dma "$(dma_source)"; fi
+  cfg=${cfg//$OLDPCI/}
   for p in $WANT; do case "$cfg" in *"$p"*) ;; *) return 1;; esac; done; return 0; }
 # --written: exit 0 when the bootloader CONFIGURATION carries all parameters (they survive the next kernel update).
 # A running kernel can have them from hand-edited boot entries while the configuration they are regenerated from
@@ -182,7 +180,7 @@ if [ "$MODE" = --diagnose ]; then
   cfg=$(ls /efi/EFI/steamos/grub.cfg /boot/efi/EFI/steamos/grub.cfg /boot/grub/grub.cfg 2>/dev/null | head -1)
   echo "missing on this boot: $(missing)"; echo "drop-in: $(grep -s CMDLINE_LINUX_DEFAULT /etc/default/grub.d/egpu-buddy.cfg | cut -c1-200)"
   for c in $cfg $cfg.bak-egpu-buddy; do [ -f "$c" ] || continue
-    echo "$c: $(stat -c '%y %s bytes' "$c"), $(grep -c '^menuentry ' "$c") entries, our parameters $(grep -q hpmemprefsize "$c" && echo in || echo NOT in)"
+    echo "$c: $(stat -c '%y %s bytes' "$c"), $(grep -c '^menuentry ' "$c") entries, our parameters $(grep -q hpmemsize "$c" && echo in || echo NOT in)"
     grep -E 'vmlinuz' "$c" | head -2 | cut -c1-220 | sed 's/^/  /'; done
   tmp=$(mktemp); err=$(grub-mkconfig -o "$tmp" 2>&1 >/dev/null); rc=$?
   echo "test rebuild (not used): rc $rc, $(grep -c '^menuentry ' "$tmp") entries"; grep -E 'vmlinuz' "$tmp" | head -2 | cut -c1-220 | sed 's/^/  /'
@@ -249,7 +247,7 @@ elif [ -f /etc/default/limine ]; then                                 # CachyOS 
       conf=$(find ${esp:-} /boot /efi /boot/efi -maxdepth 4 -iname limine.conf 2>/dev/null | head -1)
       if [ -n "$conf" ] && grep -iE '^[[:space:]]*(kernel_)?cmdline:' "$conf" | grep -qv 'root='; then
         cp -a "$B" "$L"; regen; regen=""; echo "a regenerated Limine entry had no root=: put $L back and regenerated"
-      elif [ -n "$conf" ] && grep -q 'hpmemprefsize' "$conf"; then echo "Limine entries regenerated (${regen:-?}): $conf"; did=1
+      elif [ -n "$conf" ] && grep -q 'hpmemsize' "$conf"; then echo "Limine entries regenerated (${regen:-?}): $conf"; did=1
       elif [ -n "$regen" ]; then echo "$regen ran but ${conf:-limine.conf} does not carry the parameters yet"; did=1
       else echo "could not regenerate Limine entries: run limine-update (or limine-mkinitcpio) by hand"; fi
     else regen=""; fi
@@ -261,7 +259,7 @@ elif [ -f /etc/default/grub ] && command -v steamos-readonly >/dev/null 2>&1; th
   # An older apply may have written these straight into /etc/default/grub. Leaving them there
   # puts two copies on the command line, and when a VALUE changes (16G -> 32G) it is not defined
   # which one wins. Take ours out of the base file; the drop-in below is the single source.
-  if [ $DRY = 0 ] && grep -q 'hpmemprefsize\|nvidia-drm.modeset' /etc/default/grub 2>/dev/null; then
+  if [ $DRY = 0 ] && grep -q 'hpmemsize\|nvidia-drm.modeset' /etc/default/grub 2>/dev/null; then
     cur=$(sed -n 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"$/\1/p' /etc/default/grub | head -1)
     stripped=""
     for t in $cur; do [[ $t =~ $STRIP ]] || stripped="$stripped $t"; done

@@ -243,7 +243,7 @@ elif [ -e "/sys/bus/pci/devices/$gpu/resource1_resize" ]; then
     # The kernel will not grow the bridge window directly above the card, and re-enumerating alone
     # does not help because on rescan the card still asks for the small BAR. So make the CARD ask
     # for its largest BAR first, then re-enumerate: the window is then sized around that request out
-    # of the reserve above it (pci=hpmemprefsize). See rebar-set in the privileged helper.
+    # of the free space above it. See rebar-set in the privileged helper.
     take_card_back || true
     if _rset=$("$PRIV" rebar-set "$_max" 2>&1); then
       log "asked the card directly for its largest BAR1 — $_rset"

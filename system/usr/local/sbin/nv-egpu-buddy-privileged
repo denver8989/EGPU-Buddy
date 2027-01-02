@@ -391,8 +391,8 @@ case "$action" in
     # Re-enumerate the eGPU's whole Thunderbolt subtree so the kernel sizes the bridge windows
     # again, the way it does for a device that arrives AFTER boot. This is the difference between
     # a 16GiB BAR1 and 256MiB: at boot the device is already there and the bridges keep the small
-    # windows firmware assigned, so a resize is refused with ENOSPC; a hot-plugged device gets the
-    # reserve from pci=hpmemprefsize instead. Removing only the GPU is not enough — its parent
+    # windows firmware assigned, so a resize is refused with ENOSPC; a hot-plugged device gets
+    # freshly sized windows instead. Removing only the GPU is not enough — its parent
     # bridge keeps its window — so the bridge below the root port goes, and comes back with it.
     # mode "switch" (default) removes the whole Thunderbolt subtree; "endpoint" removes only the
     # GPU's own functions and leaves the switch — and therefore the LINK — up. That distinction is
@@ -683,7 +683,7 @@ json.dump(d,open(p,"w"))' /var/lib/nvegpu/touchpad.json "$_tp_k" "$_tp_v"
     # the window comes back 384MiB again.
     #
     # So change what the CARD ASKS FOR first, then re-enumerate: the kernel sizes the window around
-    # a 16GiB request and takes the space from the reserve above (pci=hpmemprefsize). The register
+    # a 16GiB request and takes the space from what is free above. The register
     # survives a software remove/rescan because nothing resets the device.
     #
     # This leaves the kernel's view of the BAR stale by design, so it is only ever half a job:

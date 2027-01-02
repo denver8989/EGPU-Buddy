@@ -178,8 +178,8 @@ amd_tune(){ local D=/sys/bus/pci/devices/$1 top idx
 # attached; it ends by itself on unplug, Safe Detach or a cable pull.
 start_keeper(){ systemd-run --no-block --collect --quiet --unit=egpu-amd-tune-keeper /usr/local/sbin/egpu-generic keep-tuned >/dev/null 2>&1 || true; }
 # RX 9070 / 9070 XT (Navi 48, 1002:7550) only: the full memory window (BAR0). amdgpu asks for it at probe (16 GiB + its
-# 2 MiB doorbell), but behind a USB4 dock the three EMPTY downstream ports beside the card each hold a hot-plug reserve
-# (pci=hpmemprefsize=16G), the 64 GiB above the dock is gone, and the card is left at 256 MiB ("bridge window [mem size
+# 2 MiB doorbell), but behind a USB4 dock the three EMPTY downstream ports beside the card each hold a part of the space
+# the kernel hands out, the 64 GiB above the dock is gone, and the card is left at 256 MiB ("bridge window [mem size
 # 0x400200000]: can't assign; no space"; Legion Go 1 + TBGAA dock + RX 9070 XT, CachyOS). The driver then hung in its own
 # copy engine (sdma0 timeouts, pasid 0) moving memory through that 256 MiB. Fix, at the Game Mode start (the session
 # wrapper, "egpu-generic rebar") and only while NOTHING has the card open:
