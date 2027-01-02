@@ -1,3 +1,9 @@
+0.7.342 — Safe Detach messages can no longer be replaced by an older one.
+
+- Fixed: in rare cases, a new message such as "Detaching" could be overwritten when an old "Safe to unplug" was cleared. (Every eGPU, every system.)
+- Tested by Labaman on a Legion Go S with an RX 9060 XT: Safe Detach and reconnecting, in Game Mode and on the desktop, with the first version of this fix. The final version, and NVIDIA and Intel eGPUs: in a simulation only.
+- Contributor: thank you to [Labaman](https://github.com/Labaman), who found and fixed it ([PR #24](https://github.com/denver8989/EGPU-Buddy/pull/24)).
+
 0.7.341 — "Return to Gaming Mode" works after a pulled cable on SteamOS with an NVIDIA eGPU.
 
 - Fixed: after pulling the eGPU's cable on the desktop, "Return to Gaming Mode" kept bringing the desktop back until a restart or until the eGPU was connected again. (SteamOS, NVIDIA eGPUs, every handheld. The ROG Ally and XG Mobile already had this fix.)
