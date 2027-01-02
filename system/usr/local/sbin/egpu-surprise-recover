@@ -82,7 +82,7 @@ exec 9>/run/egpu-surprise-recover.lock; flock -n 9 || { log "skip: already runni
 log "SURPRISE removal detected (GPU gone from bus)"
 systemd-run --no-block --collect --quiet /usr/local/sbin/egpu-snapshot gpu-lost >/dev/null 2>&1 || true   # read-only, for the support report
 # the UI must not keep saying "Game Mode is on DP-9" after the cable is gone (it did, seen on a real device)
-mkdir -p /run/nvegpu; printf '{"state":"DETACHED","message":"The eGPU was unplugged. The session is back on the handheld screen."}\n' | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null 2>/dev/null
+mkdir -p /run/nvegpu; { flock -w 2 8 || :; printf '{"state":"DETACHED","message":"The eGPU was unplugged. The session is back on the handheld screen."}\n' > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json" 2>/dev/null
 T0=$(date +%s); SELF_START=$(awk '{print $22}' /proc/self/stat); mkdir -p /run/nvegpu; date +%s > /run/nvegpu/surprise-pending   # hotplug-mount: stale modules -> unbind+FLR+rebind on next attach
 # gamescope dies with the card within a second, so it cannot be asked; the session wrapper / desktop login script record the type
 # A LIVE gamescope means Game Mode. The gamescope-session TARGET does not: on SteamOS it stays

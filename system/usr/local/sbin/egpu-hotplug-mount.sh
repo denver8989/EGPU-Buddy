@@ -205,7 +205,7 @@ elif [ -z "$(find_gpu || true)" ] && known_not_egpu; then
   log "only known non-eGPU Thunderbolt devices are attached — nothing to do (press Attach to override)"
   exit 0
 fi
-gate_fail(){ log "NOT attaching: $1"; mkdir -p /run/nvegpu; printf '{"state":"FAILED","message":"%s"}\n' "$1" | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null; exit 0; }
+gate_fail(){ log "NOT attaching: $1"; mkdir -p /run/nvegpu; { flock -w 2 8 || :; printf '{"state":"FAILED","message":"%s"}\n' "$1" > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json"; exit 0; }
 # wait for boltd to authorize the dock (udev add fires before authorization)
 dock=""
 for _ in $(seq 1 6); do dock=$(authorized_dock || true); [ -n "$dock" ] && break; sleep 1; done
@@ -648,7 +648,7 @@ for _cd in "$GDEV"/drm/card[0-9]*; do
 done
 if [ -z "$egpu_card" ]; then   # no DRM card = no display to move a session to: say so instead of "staging anyway"
   log "NVIDIA display driver did not create a DRM card (nvidia_drm loaded: $([ -d /sys/module/nvidia_drm ] && echo yes || echo NO)) — stopping"
-  mkdir -p /run/nvegpu; printf '{"state":"FAILED","message":"%s"}\n' "The eGPU is connected but its display driver did not start. Details: /var/log/egpu-hotplug-mount.log" | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null 2>/dev/null
+  mkdir -p /run/nvegpu; { flock -w 2 8 || :; printf '{"state":"FAILED","message":"%s"}\n' "The eGPU is connected but its display driver did not start. Details: /var/log/egpu-hotplug-mount.log" > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json" 2>/dev/null
   wait; exit 0
 fi
 log "mounted $gpu + display stack ready (DRM card: $egpu_card)"
@@ -784,7 +784,7 @@ egpu_external_only(){
     /usr/local/sbin/egpu-panel on >/dev/null 2>&1 || true
     ksd output.eDP-1.enable output.eDP-1.priority.1 >/dev/null 2>&1 || true
     ksd --dpms on >/dev/null 2>&1 || true
-    mkdir -p /run/nvegpu; printf '{"state":"FAILED","message":"%s"}\n' "The eGPU monitor stopped responding during the switch. You are back on the built-in screen." | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null 2>/dev/null
+    mkdir -p /run/nvegpu; { flock -w 2 8 || :; printf '{"state":"FAILED","message":"%s"}\n' "The eGPU monitor stopped responding during the switch. You are back on the built-in screen." > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json" 2>/dev/null
     return 0
   fi
   ksd output."$ext".enable output."$ext".priority.1 >/dev/null 2>&1
@@ -829,7 +829,7 @@ handheld_chosen() {   # the built-in screen, or a connected screen on the handhe
 }
 boost=0; [ "$egpu_has_output" != 1 ] && handheld_chosen && { boost=1; log "handheld screen chosen: Game Mode stays on the handheld screen, games render on the eGPU"; }
 if [ "$egpu_has_output" != 1 ] && [ "$boost" = 0 ]; then
-  mkdir -p /run/nvegpu; printf '{"state":"SWITCHING","message":"%s"}\n' "The eGPU is ready. Waiting for the monitor: switch it on or wake it (up to 90 seconds)." | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null 2>/dev/null
+  mkdir -p /run/nvegpu; { flock -w 2 8 || :; printf '{"state":"SWITCHING","message":"%s"}\n' "The eGPU is ready. Waiting for the monitor: switch it on or wake it (up to 90 seconds)." > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json" 2>/dev/null
   for _w in $(seq 1 45); do
     for _s in /sys/class/drm/"$egpu_card"-*/status; do echo detect > "$_s" 2>/dev/null || true; done
     for _s in /sys/class/drm/"$egpu_card"-*/status; do [ "$(cat "$_s" 2>/dev/null)" = connected ] && egpu_has_output=1; done
@@ -868,7 +868,7 @@ if [ "$egpu_has_output" != 1 ] && [ "$boost" = 0 ] && pgrep -x 'gamescope(-wl)?'
   boost=1; log "no monitor on the eGPU: Game Mode on the handheld screen, games render on the eGPU"
 fi
 if [ "$egpu_has_output" != 1 ] && [ "$boost" = 0 ]; then
-  mkdir -p /run/nvegpu; printf '{"state":"IDLE","message":"%s"}\n' "The eGPU is ready, but its monitor is not responding. Staying on the built-in screen — switch the monitor on and it will take over by itself." | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null 2>/dev/null
+  mkdir -p /run/nvegpu; { flock -w 2 8 || :; printf '{"state":"IDLE","message":"%s"}\n' "The eGPU is ready, but its monitor is not responding. Staying on the built-in screen — switch the monitor on and it will take over by itself." > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json" 2>/dev/null
   log "eGPU has no connected output — leaving session as-is"; exit 0
 fi
 # Crosstalk = KWin has the AMD GPU open at all. The old check only looked for the AMD *render* node

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import runpy
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, mock_open, patch
 
@@ -49,26 +50,49 @@ class DetachStatus(unittest.TestCase):
             self.assertEqual(self.settle("0000:03:00.0"), {})
             self.assertEqual(json.loads(self.path.read_text()), self.safe)
 
-    def test_operation_after_last_read(self):
+    def writer(self, state):
         script = Path(__file__).resolve().parents[1] / "system/usr/local/sbin/egpu-generic"
-        command = script.read_text().split("status(){ ", 1)[1].split(";", 1)[0]
+        # Run the actual status function without invoking system notifications.
+        body = script.read_text().split("\nstatus(){", 1)[1].split("\n}", 1)[0]
+        body = body.replace("/usr/local/sbin/egpu-notify", ":")
+        command = 'ST=$0\nstatus(){' + body + '\n}\nstatus "$1" new'
+        return ["bash", "-c", command, str(self.path.parent), state]
+
+    def test_operation_after_last_read(self):
         load = json.load
         for state in ("DETACHING", "DO_NOT_UNPLUG", "FAILED"):
             self.path.write_text(json.dumps(self.safe))
-            args = [str(self.path.parent), state, "new"]
 
             def race(f):
+                nonlocal writer
                 snapshot = load(f)
-                probe = command.replace("flock ", "flock -n ")
-                result = subprocess.run(["bash", "-c", "ST=$0; " + probe, *args], timeout=3)
-                self.assertEqual(result.returncode, 1)
+                writer = subprocess.Popen(self.writer(state))
+                # Decky still holds the lock. The old JSON must remain intact.
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    writer.wait(timeout=0.1)
+                self.assertEqual(json.loads(self.path.read_text()), self.safe)
                 return snapshot
 
-            with patch("json.load", side_effect=race) as read:
-                self.assertEqual(self.settle("0000:03:00.0")["state"], "ATTACHED")
-            read.assert_called_once()
-            subprocess.run(["bash", "-c", "ST=$0; " + command, *args], timeout=3, check=True)
-            self.assertEqual(json.loads(self.path.read_text())["state"], state)
+            writer = None
+            try:
+                with patch("json.load", side_effect=race) as read:
+                    self.assertEqual(self.settle("0000:03:00.0")["state"], "ATTACHED")
+                read.assert_called_once()
+                self.assertEqual(writer.wait(timeout=1), 0)
+            finally:
+                if writer is not None and writer.poll() is None:
+                    writer.kill()
+                    writer.wait()
+            self.assertEqual(json.loads(self.path.read_text()), {"state": state, "message": "new"})
+
+    def test_writer_times_out_but_still_updates_status(self):
+        with self.path.open() as holder:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            start = time.monotonic()
+            subprocess.run(self.writer("DO_NOT_UNPLUG"), check=True, timeout=4)
+            self.assertGreaterEqual(time.monotonic() - start, 1.9)
+            self.assertEqual(json.loads(self.path.read_text()),
+                             {"state": "DO_NOT_UNPLUG", "message": "new"})
 
     def test_builtin_nvidia(self):
         self.g["_track"] = lambda: True

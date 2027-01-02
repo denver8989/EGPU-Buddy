@@ -42,7 +42,7 @@ if [ ! -e /run/egpu-rearmed ] && dmesg 2>/dev/null | grep -qi 'data fabric sync 
   log "the platform reset itself with the eGPU connected on the previous boot: skipping eGPU bring-up for THIS boot only"
   log "nothing to clear — the next boot tries again by itself. Press Attach to bring it up now."
   mkdir -p /run/nvegpu 2>/dev/null
-  printf '{"state":"IDLE","message":"%s"}\n' "The system reset itself with the eGPU connected on the last boot, so the eGPU was left alone this boot. Press Attach to bring it up now, or just reboot — it tries again by itself." | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null 2>/dev/null
+  { flock -w 2 8 || :; printf '{"state":"IDLE","message":"%s"}\n' "The system reset itself with the eGPU connected on the last boot, so the eGPU was left alone this boot. Press Attach to bring it up now, or just reboot — it tries again by itself." > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json" 2>/dev/null
   exit 0
 fi
 
@@ -89,7 +89,7 @@ if [ -x /usr/local/sbin/egpu-kernel-cmdline ]; then
     mkdir -p /run/nvegpu 2>/dev/null
     if /usr/local/sbin/egpu-kernel-cmdline --pending >/dev/null 2>&1; then _m="The eGPU protections (kernel parameters) were missing after a system update and have been restored. Reboot once and the eGPU comes up as usual."
     else _m="The eGPU protections (kernel parameters) are missing after a system update and could not be restored automatically. Open Setup & updates in EGPU Buddy."; fi
-    printf '{"state":"IDLE","message":"%s"}\n' "$_m" | flock "/run/nvegpu/gm-status.json" tee "/run/nvegpu/gm-status.json" >/dev/null 2>/dev/null
+    { flock -w 2 8 || :; printf '{"state":"IDLE","message":"%s"}\n' "$_m" > "/run/nvegpu/gm-status.json"; } 8>>"/run/nvegpu/gm-status.json" 2>/dev/null
     exit 0
   fi
 fi
